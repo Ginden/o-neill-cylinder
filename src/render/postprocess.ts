@@ -54,9 +54,23 @@ export class ExposureMeter {
   private busy=false;
   private revision=0;
   private disposed=false;
+  private sightlineBusy=false;
+  private sightlineSample=-1;
+  private sightlineValue:number|null=null;
   readonly adaptation=new VisualAdaptation();
   constructor(geometry:THREE.BufferGeometry) {this.scene.add(new THREE.Mesh(geometry,this.material));}
-  invalidate() {this.revision++;}
+  invalidate() {this.revision++;this.sightlineSample=-1;this.sightlineValue=null;}
+  sightline(renderer:THREE.WebGLRenderer,image:THREE.WebGLRenderTarget,samples:number) {
+    if (this.sightlineBusy || this.sightlineSample===samples) return this.sightlineValue;
+    this.sightlineBusy=true;
+    const revision=this.revision,pixels=new Float32Array(5*5*4);
+    void renderer.readRenderTargetPixelsAsync(image,Math.floor(image.width/2)-2,Math.floor(image.height/2)-2,5,5,pixels).then(()=>{
+      if (this.disposed || revision!==this.revision) return;
+      let sum=0;for(let i=1;i<pixels.length;i+=4) sum+=pixels[i];
+      this.sightlineValue=sum/25*SOLAR_ILLUMINANCE;this.sightlineSample=samples;
+    }).finally(()=>{this.sightlineBusy=false;});
+    return this.sightlineValue;
+  }
   compile(renderer:THREE.WebGLRenderer) {return compileScene(renderer,this.scene,this.camera,this.target);}
   measure(renderer:THREE.WebGLRenderer,image:THREE.Texture) {
     if(this.busy) return;

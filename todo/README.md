@@ -127,12 +127,23 @@ proposed fix and how to check it.
   1.24%. Runtime and those local differences remain unresolved. Full evidence
   and reproduction files are in [perf-01](perf-01-trees-and-houses.md#implementation-status-2026-11-10).
 
-Tasks **perf-01, perf-02, perf-03, perf-04 and perf-10** remain open. The
+Tasks **perf-01, perf-02, perf-03 and perf-04** remain open. The
 latest geometry run measures clear GPU busy fractions of 0.76–0.90 and
 humid 0.83–0.84, below perf-04's gate; timing/latency comparisons still need
 to be resolved there. Initial cloud-cache filling now gets priority, but
-reducing paused refreshes failed image-quality comparisons; convergence-based
-idling is still outstanding.
+reducing paused refreshes still needs a policy that passes image-quality
+comparisons.
+
+- **perf-10 complete:** a default-on Display setting stops static refinement
+  using image-error/stability checks or an explicit sample limit. Cloud-cache
+  images use the limit; live weather keeps rendering. Idle workers retire
+  fences on RAF without refinement messages, and state input wakes immediately.
+  Display controls redraw without tracing or changing raw history. All 54 unit
+  and 54 browser tests pass. The RTX 5070 idle profiler measures zero GPU draw
+  time; in the real natural-light app, 2,048 samples stay fixed with zero new
+  draws/readbacks/refinement messages, 60.1 UI fps and a 6.9 ms camera wake.
+  [perf-10](perf-10-idle-when-converged.md#implementation-and-verification-2026-11-10)
+  records the decisions and complete verification.
 
 - **perf-02 in progress, not complete:** initial cache filling gets seven
   times the old path budget, while later refreshes retain the original rate.

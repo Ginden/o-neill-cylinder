@@ -35,7 +35,7 @@ try {
       .observe({ type: 'longtask', buffered: true });
   });
   const url = new URL(process.env.BENCHMARK_URL ?? 'http://127.0.0.1:5173/');
-  url.searchParams.set('s', Buffer.from(JSON.stringify({ quality: 'balanced', clouds: false, paused: true })).toString('base64'));
+  url.searchParams.set('s', Buffer.from(JSON.stringify({ quality: 'balanced', clouds: false, paused: true, stopWhenConverged:false })).toString('base64'));
   await page.goto(url.toString());
   await page.waitForFunction(() => Number(document.querySelector('#scene')?.dataset.samples) > 8, {}, { timeout: 120000 });
 

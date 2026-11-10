@@ -121,10 +121,10 @@ function frame(now: number) {
       }
       // Every change of the image's state is reported as it happens; readouts
       // also refresh ten times a second.
-      const report = [renderer.samples, renderer.mode, renderer.preparing, renderer.raySize, renderer.accumulation].join();
+      const report = [renderer.samples, renderer.stopReason,renderer.mode, renderer.preparing, renderer.raySize, renderer.accumulation].join();
       if (report !== lastReport || now - lastStats >= 100) {
         post({ type: 'stats', stats: {
-          samples: renderer.samples, mode: renderer.mode, preparing:renderer.preparing, raySize: renderer.raySize, accumulation: renderer.accumulation,
+          samples: renderer.samples, stopReason:renderer.stopReason,mode: renderer.mode, preparing:renderer.preparing, raySize: renderer.raySize, accumulation: renderer.accumulation,
           luminance: renderer.luminance(), clearAirBlueExtinction: renderer.clearAirBlueExtinction,
           weather: weather.stats, fps, sampleRate
         } });
@@ -134,7 +134,7 @@ function frame(now: number) {
     if (visible) {
       // Refinement is fenced by the GPU, not the monitor refresh. Yield between
       // bands without wasting a whole vsync waiting for a fence to signal.
-      if (renderer?.mode === 'path' && !state.interacting) {
+      if (renderer?.mode === 'path' && !renderer.stopReason && !state.interacting) {
         if (renderer.canSubmitGpuWork) {fastRefinement=true;refinementChannel.port2.postMessage(0);}
         else refinementHandle = setTimeout(() => frame(performance.now()), 0);
       }
@@ -156,7 +156,12 @@ self.onmessage = ({ data }: MessageEvent<RenderRequest>) => {
       updateState(data.state);
       previous = lastRate = performance.now();
       frameHandle = requestAnimationFrame(frame);
-    } else if (data.type === 'state') updateState(data.state);
+    } else if (data.type === 'state') {
+      const idle=!!renderer?.stopReason;
+      updateState(data.state);
+      // Input wakes an idle renderer in this task, without waiting for vsync.
+      if (idle && visible) {stopFrames();frame(performance.now());}
+    }
     else if (data.type === 'visibility') {
       if (visible === data.visible) return;
       visible = data.visible;

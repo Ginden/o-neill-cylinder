@@ -27,6 +27,7 @@ export interface Settings {
   clouds: boolean;
   atmosphere: boolean;
   denoise: boolean;
+  stopWhenConverged: boolean;
   paused: boolean;
   diagnostic: 'natural' | 'transmission' | 'density' | 'cloud';
   quality: 'fast' | 'balanced' | 'high';
@@ -42,7 +43,7 @@ export const defaults: Settings = {
   lightMode: 'mirrors', sunAzimuth: 90, sunElevation: 90,
   mirrorTilt: 0, mirrorReflectivity: 0.9, solarPower: 1, exposure: 1, adaptiveExposure: true,
   terrainHeight: 0.16, surfaceHeating: 0.018, evaporation: 0.000008,
-  wind: 3, timeScale: 120, clouds: false, atmosphere: true, denoise:true, paused: false,
+  wind: 3, timeScale: 120, clouds: false, atmosphere: true, denoise:true, stopWhenConverged:true, paused: false,
   diagnostic: 'natural', quality: 'balanced', view: 'valley', seed: 42
 };
 

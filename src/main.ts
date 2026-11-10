@@ -88,7 +88,7 @@ function start() {
       refresh([spec.key]);
     });
   }
-  for (const key of ['clouds','atmosphere','denoise','adaptiveExposure'] as const) element<HTMLInputElement>(key).addEventListener('change', event => {
+  for (const key of ['clouds','atmosphere','denoise','adaptiveExposure','stopWhenConverged'] as const) element<HTMLInputElement>(key).addEventListener('change', event => {
     settings[key] = (event.target as HTMLInputElement).checked;
     refresh([key]);
     element<HTMLSelectElement>('preset').value = 'Custom';
@@ -204,6 +204,8 @@ function start() {
     element<HTMLButtonElement>('snapshot').disabled = !renderer.stats.raySize;
     if (renderer.stats.raySize) element('render-state').textContent=renderer.stats.preparing
       ? renderer.stats.preparing==='shaders' ? 'Compiling path tracer…' : 'Preparing atmosphere…'
+      : renderer.stats.stopReason
+      ? `${renderer.stats.stopReason==='converged' ? 'Converged' : 'Sample limit'} · ${renderer.stats.samples.toLocaleString()} samples`
       : settings.diagnostic==='natural' && renderer.stats.mode==='path'
       ? `Path tracing · ${settings.clouds && !settings.paused && settings.pressure>0 ? 'live weather' : `${renderer.stats.samples} samples`} · ${renderer.stats.sampleRate.toFixed(1)} samples/s`
       : `${renderer.stats.mode==='preview' ? 'Navigation preview' : 'Diagnostic view'} · ${Math.round(renderer.stats.fps)} fps`;

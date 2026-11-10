@@ -22,7 +22,7 @@ try {
     const {HabitatRenderer}=await import('/src/render/renderer.ts'),{defaults}=await import('/src/settings.ts');
     const {surfaceHeight,terrainAtlasSize}=await import('/src/terrain.ts');
     const canvas=document.createElement('canvas');document.body.replaceChildren(canvas);
-    const settings={...defaults,...config.settings,clouds:false,paused:true,denoise:false,adaptiveExposure:false,exposure:4};
+    const settings={...defaults,...config.settings,clouds:false,paused:true,stopWhenConverged:false,denoise:false,adaptiveExposure:false,exposure:4};
     const habitat=new HabitatRenderer(canvas,settings);
     habitat.resize(config.width,config.height,'high',1);
     const angle=-59*Math.PI/180,radius=settings.radius-surfaceHeight(angle,-6.2,settings,terrainAtlasSize(settings))-0.03;

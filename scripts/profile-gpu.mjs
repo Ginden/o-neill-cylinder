@@ -1,14 +1,14 @@
-/* global console, document, performance, setTimeout, MessageChannel */
+/* global console, document, performance, setTimeout, MessageChannel, requestAnimationFrame */
 // Pass-level GPU timings, cold shader compile times and two atlas checks, on a real GPU.
 // Usage (dev server running on 5173, nothing else using the GPU):
-//   node scripts/profile-gpu.mjs compile|perf|cache|extra|correct
+//   node scripts/profile-gpu.mjs compile|perf|cache|idle|extra|correct
 // Add --legacy-cache to compare the original constant cache-path budget.
 // One renderer, banded draws only; each mode runs for well under two minutes.
 import { chromium } from '@playwright/test';
 
 const mode = process.argv[2] ?? 'perf';
 const legacyCache = process.argv.includes('--legacy-cache');
-if (!['compile', 'perf', 'cache', 'extra', 'correct'].includes(mode)) throw new Error(`Unknown mode: ${mode}`);
+if (!['compile', 'perf', 'cache', 'idle', 'extra', 'correct'].includes(mode)) throw new Error(`Unknown mode: ${mode}`);
 const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
   args: (process.env.BENCHMARK_GPU_ARGS ?? '').split(' ').filter(Boolean)
@@ -29,8 +29,8 @@ try {
     const W = 940, H = 800;
     function requireFields(habitat) {
       const fields = {
-        '': 'renderer preview camera canvas scene screenCamera material cameraPrograms targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets displayScene displayMaterial denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration cacheBudget transportOptics work band bands raySize samples mode resetAccumulation resetSurface resetCache',
-        cameraPrograms:'diagnosticMaterial use',
+        '': 'renderer preview camera canvas scene screenCamera material cameraPrograms targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets display denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration cacheBudget stopReason convergence transportOptics work band bands raySize samples mode resetAccumulation resetSurface resetCache',
+        cameraPrograms:'diagnosticMaterial use', display:'scene material', convergence:'scene material target',
         preview: 'bakeScene bakeCamera terrainMaterial terrain lightMaterial light bakeMesh scene materials prepare invalidate',
         work: 'submit record activeWork externalTiming size poll surface', 'work.surface': 'observe',
         denoiser: 'scene camera material targets', exposureMeter: 'scene camera material target'
@@ -81,10 +81,11 @@ try {
           ['path tracer', habitat.scene, habitat.screenCamera, habitat.material, habitat.targets[0], () => habitat.cameraPrograms.use(true)],
           ['cache diffusion', habitat.diffusionScene, habitat.screenCamera, habitat.diffusionMaterial, habitat.cacheTargets[0]],
           ['denoiser', habitat.denoiser.scene, habitat.denoiser.camera, habitat.denoiser.material, habitat.denoiser.targets[0]],
-          ['display', habitat.displayScene, habitat.screenCamera, habitat.displayMaterial, null],
+          ['image error', habitat.convergence.scene, habitat.screenCamera, habitat.convergence.material, habitat.convergence.target],
+          ['display', habitat.display.scene, habitat.screenCamera, habitat.display.material, null],
           ['meter', habitat.exposureMeter.scene, habitat.exposureMeter.camera, habitat.exposureMeter.material, habitat.exposureMeter.target]
         ];
-        for (const material of [p.terrainMaterial, p.lightMaterial, ...p.materials, habitat.guideMaterial, habitat.material, habitat.cameraPrograms.diagnosticMaterial]) inject(material);
+        for (const material of [p.terrainMaterial, p.lightMaterial, ...p.materials, habitat.guideMaterial, habitat.material, habitat.cameraPrograms.diagnosticMaterial, habitat.convergence.material]) inject(material);
         const rows = {}, programs = [];
         const start = performance.now();
         for (const [name, scene, camera, material, target, setup] of jobs) {
@@ -135,7 +136,8 @@ try {
       if (scene === habitat.scene) return u.uCachePass.value ? 'cache' : u.uSurfacePass.value ? 'surface' : 'camera';
       if (scene === habitat.guideScene) return 'guide';
       if (scene === habitat.diffusionScene) return 'diffusion';
-      if (scene === habitat.displayScene) return 'display';
+      if (scene === habitat.convergence.scene) return 'image error';
+      if (scene === habitat.display.scene) return 'display';
       if (scene === habitat.denoiser.scene) return 'denoise';
       if (scene === habitat.exposureMeter.scene) return 'meter';
       if (scene === habitat.preview.scene) return 'preview';
@@ -177,7 +179,7 @@ try {
       return out;
     }
     function configure({ set = {}, uniforms = {}, view = 'valley', weather = null } = {}) {
-      Object.assign(settings, defaults, { paused: true, view }, set);
+      Object.assign(settings, defaults, { paused: true, view, stopWhenConverged:mode==='idle' }, set);
       habitat.apply({ ...settings });
       nav.setView(view);
       if (weather) habitat.setWeather(prepareWeather(weather,settings,habitat.transportOptics));
@@ -227,6 +229,33 @@ try {
         renderCalls: calls, fenceMisses: misses, cacheIterations: habitat.cacheIteration - cacheStart, surfaceSamples: habitat.surfaceSample - surfaceStart,
         ...(warmCache ? { warmupMs: +warmupMs.toFixed(0), warmupCacheIterations, warmupCameraSamples,
           settleSamples, settleMs: +settleMs.toFixed(0), measurementCacheIteration: cacheStart } : {}) };
+    }
+
+    if (mode === 'idle') {
+      // A physically dark scene: real paths, no Sun or settlement emission.
+      configure({set:{solarPower:0,adaptiveExposure:false,denoise:false},uniforms:{uLampScale:0,uSurfaceCache:false}});
+      habitat.surfaceSample=habitat.surfaceHistory=4096;
+      const begin=performance.now();
+      while (!habitat.stopReason) {
+        habitat.render();await timerTick();
+        if (performance.now()-begin>90000) throw new Error('Image did not stop');
+      }
+      await drain();
+      const stopped={reason:habitat.stopReason,samples:habitat.samples,elapsedMs:performance.now()-begin};
+      queries=[];habitat.work.externalTiming=true;
+      const idleStart=performance.now();
+      for(let frame=0;frame<60;frame++) {habitat.render();await new Promise(resolve=>requestAnimationFrame(resolve));}
+      await drain();
+      const wall=performance.now()-idleStart,list=queries;
+      queries=null;habitat.work.externalTiming=false;
+      const gpu=await collect(list),total=Object.values(gpu).reduce((a,b)=>a+b,0);
+      const idle={samples:habitat.samples,gpuMs:gpu,gpuBusy:total/wall,wallMs:wall,canSubmit:habitat.canSubmitGpuWork,pending:habitat.work.size};
+      const moved=performance.now();habitat.camera.position.x+=0.001;
+      const drewPreview=habitat.render(true),previewMs=performance.now()-moved;
+      const previewMode=habitat.mode;
+      while (habitat.mode!=='path' || habitat.samples===0) {habitat.render();await timerTick();}
+      const resumed={samples:habitat.samples,reason:habitat.stopReason,mode:habitat.mode,drewPreview,previewMode,previewMs};
+      const error=gl.getError();habitat.dispose();return {gpu:gpuName(gl),stopped,idle,resumed,error};
     }
 
     if (mode === 'perf' || mode === 'cache') {

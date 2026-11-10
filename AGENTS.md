@@ -14,7 +14,7 @@ O'Neill Atmosphere Lab: a browser spectral path tracer (WebGL2 via three.js, no 
 | `npm run test:browser` | Playwright browser tests on SwiftShader (starts or reuses the dev server on 5173) |
 | `npx playwright test tests/browser/transport.spec.ts -g 'title'` | One browser test |
 | `npm run test:render` | Fast filter/cloud subset of the browser tests |
-| `node scripts/profile-gpu.mjs <mode>` | Pass timings and atlas checks (`compile`, `perf`, `extra`, `correct`); same environment as benchmark; one GPU renderer at a time |
+| `node scripts/profile-gpu.mjs <mode>` | Pass timings, cache scheduling, idle and atlas checks (`compile`, `perf`, `cache`, `idle`, `extra`, `correct`); same environment as benchmark; one GPU renderer at a time |
 | `node scripts/benchmark.mjs` | samples/s and UI cadence on a real GPU (see README for env vars) |
 
 Browser tests: CI uses Playwright's bundled headless Chromium (`npx playwright install chromium`); `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium-browser` uses the system one, which is faster and can hide CI timing problems, so reproduce CI failures with the bundled browser. Don't edit files while they run (Vite hot reload breaks them). For a real GPU in headless Chromium use `--use-angle=gl-egl --ignore-gpu-blocklist --enable-gpu --headless=new`; run one GPU renderer at a time and keep draws bounded.
@@ -37,7 +37,7 @@ Remotes: `origin` is a self-hosted Gitea; `github` is the public repository (htt
 - Cloud cache (`cache.ts`, `cache.glsl`, `cache-diffusion.glsl`): cylindrical grid of scattered fluence and flux (P1); camera paths follow two droplet scatterings exactly, then read it; optically deep cells are solved by diffusion.
 - Surface light atlas (layout in `geometry.glsl`, 128×192 over the wall and both endcaps): irradiance of light scattered or reflected at least once, per reflectance band relative to sunlight (`SOLAR_BANDS` in `color.ts`). Filled by paths starting on the surfaces, which never read it. Camera paths skip roulette at their first surface and end at their second in the atlas (`uSurfaceCache`). The raster preview shows it plus an analytic direct-sun bake.
 
-Tests or experiments that compare samples rendered at different times must set `renderer.material.uniforms.uSurfaceCache.value = false` (the atlas keeps refining) and report no cloud mass (cloud cache off). To validate transport changes, compare exact paths (cache off) with the cached estimator: block means and per-sample variance at real resolution on a GPU.
+Long benchmarks and exact comparisons set `stopWhenConverged:false` in settings. Tests or experiments that compare samples rendered at different times must also set `renderer.material.uniforms.uSurfaceCache.value = false` (the atlas keeps refining) and report no cloud mass (cloud cache off). To validate transport changes, compare exact paths (cache off) with the cached estimator: block means and per-sample variance at real resolution on a GPU.
 
 **Units and conventions.** Geometry is in kilometres; `EPS` is 5 cm. Camera output is CIE XYZ relative to `SOLAR_ILLUMINANCE`. Surface materials are spectra through 680/550/440 nm anchors (`materialSpectrum`). Leave glass along its normal, not the new direction (grazing steps re-hit the pane). Settings ranges and parsing of untrusted links/imports live in `src/ui/controls.ts`.
 
@@ -45,7 +45,7 @@ Tests or experiments that compare samples rendered at different times must set `
 
 **Objects.** `traceInterior` returns the nearest terrain/object distance plus normal/kind/id; terrain normals never query objects. A forced-air estimate must preserve that hit record with its pending distance (`PathState.pendingGeometry`/`pendingId`). Object frames explicitly normalize trig results: software-renderer length error otherwise shifts metre-sized geometry at kilometre-scale coordinates. Keep the independent distance-field fixture in geometry tests separate from occupancy skipping.
 
-**Display.** `DisplayDenoiser` (SVGF-style à-trous, `denoise.glsl`) and the light meter are display-only; accumulation and readouts use raw values. `display.glsl` upsamples with clamped Catmull-Rom, then AgX tone mapping (`tonemap.glsl`) with optional adaptation (`vision.ts`).
+**Display and idling.** `PathDisplay` owns filtering, exposure and drawing independently of camera tracing. `DisplayDenoiser` and the light meter use raw history without changing it; `display.glsl` upsamples with clamped Catmull-Rom, then AgX (`tonemap.glsl`) with optional adaptation (`vision.ts`). `ImageConvergence` reduces every pixel's moments asynchronously; reset invalidates old readbacks. Cloud-cache images use the sample-limit fallback, since correlated cache noise invalidates an independent-camera error claim. Live weather keeps rendering. A stopped worker drains pending GPU work on RAF without refinement messages; an incoming state wakes it in the message task. Keep display-only redraws and camera-history resets distinct. Diagnostics never wait for an atlas they do not fill.
 
 ## Tests
 

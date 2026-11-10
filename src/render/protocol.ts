@@ -1,5 +1,6 @@
 import type { Settings } from '../settings';
 import type { WeatherStats } from '../weather/solver';
+import type { StopReason } from './convergence';
 
 export interface RenderState {
   settings: Settings;
@@ -14,6 +15,7 @@ export interface RenderState {
 
 export interface RenderStats {
   samples: number;
+  stopReason:StopReason;
   mode: 'preview' | 'path';
   preparing:'shaders'|'atmosphere'|null;
   raySize: string;

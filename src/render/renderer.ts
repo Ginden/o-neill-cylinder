@@ -7,24 +7,23 @@ import type { Populations } from './particles';
 import { LAMP_RADIANCE_SCALE, SOLAR_ILLUMINANCE } from './solar';
 import type { WeatherSnapshot } from '../weather/client';
 import { tracerShader } from './shader-programs';
-import display from './shaders/display.glsl?raw';
-import tonemap from './shaders/tonemap.glsl?raw';
-import { SOLAR_BANDS,SOLAR_WHITE_BALANCE } from './color';
+import { SOLAR_BANDS } from './color';
 import cacheDiffusion from './shaders/cache-diffusion.glsl?raw';
 import { GpuWorkQueue } from './gpu-work';
 import { compileScene,prepareCompilation } from './compile';
 import { CameraPrograms } from './camera-programs';
+import { PathDisplay } from './path-display';
+import { ImageConvergence } from './convergence';
 import { NavigationPreview } from './preview';
 import { terrainAtlasSize } from '../terrain';
-import { DisplayDenoiser,ExposureMeter } from './postprocess';
 import { CACHE_ANGULAR,CACHE_AXIAL,CACHE_RADIAL } from './cache';
 import type { CacheOptics } from './cache';
 
 // Droplet scatterings traced exactly before a path ends in the cache. Cache
 // paths go further so that each iteration carries light across more cells.
 const CAMERA_DROPLETS=2,CACHE_DROPLETS=64;
-// Iterations before the cache is treated as converged; until then camera
-// history is a bounded running average, as for live weather.
+// Initial cache fill: camera history stays bounded, as for live weather.
+// Reaching this counter does not establish physical convergence (perf-02).
 const CACHE_WARMUP=192;
 // Red-black SOR sweeps of the deep-cloud diffusion solve per cache iteration.
 const DIFFUSION_SWEEPS=16,DIFFUSION_RELAXATION=1.8;
@@ -53,35 +52,30 @@ export class HabitatRenderer {
   private cloudBounds: THREE.Data3DTexture;
   private readonly particles=new ParticleTextures();
   private readonly material: THREE.ShaderMaterial;
-  private readonly displayMaterial: THREE.ShaderMaterial;
-  private readonly displayScene = new THREE.Scene();
+  private readonly display:PathDisplay;
+  private readonly convergence:ImageConvergence;
   private readonly targets = [0,1].map(() => new THREE.WebGLRenderTarget(1,1,{count:2,type:THREE.FloatType,depthBuffer:false,stencilBuffer:false}));
   private targetIndex=0;
   private band=0;
   private bands=1;
   get sampleInProgress() { return this.band>0; }
-  get canSubmitGpuWork() {return this.work.available>0;}
+  get stopReason() {return this.settings.stopWhenConverged && !this.liveWeather && this.mode==='path' && !this.band ? this.convergence.reason : null;}
+  get canSubmitGpuWork() {return this.stopReason===null && this.work.available>0;}
   private readonly previousCamera = new THREE.Matrix4();
   private physicalState='';
   private terrainState='';
   private readonly preview:NavigationPreview;
-  private readonly denoiser:DisplayDenoiser;
+  private get denoiser() {return this.display.denoiser;}
   private get guideTarget() {return this.cameraPrograms.guideTarget;}
   private get guideScene() {return this.cameraPrograms.guideScene;}
   get guideMaterial() {return this.cameraPrograms.guideMaterial;}
   private guidesDirty=true;
-  private denoise=true;
-  private adaptiveExposure=true;
-  private exposure=1;
-  private lastDisplayTime=performance.now();
-  private readonly exposureMeter:ExposureMeter;
+  private get exposureMeter() {return this.display.meter;}
   private lastMovement=0;
   private readonly work:GpuWorkQueue;
   private cacheBands=CACHE_BANDS;
   private surfaceBands=SURFACE_BANDS;
   private cacheBudget=0;
-  private meterBusy=false;
-  private meterValue:number|null=null;
   /** Increments whenever accumulated samples are discarded. */
   accumulation=0;
   private weatherRevision=-1;
@@ -176,18 +170,11 @@ export class HabitatRenderer {
       }
     });
     this.cameraPrograms=new CameraPrograms(this.material,this.geometry);
-    this.displayMaterial=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
-      vertexShader:'void main() { gl_Position=vec4(position.xy,0.0,1.0); }',fragmentShader:'uniform float uReferenceIlluminance;\n'+tonemap+display,
-      uniforms:{uImage:{value:this.targets[0].textures[0]},uExposure:{value:settings.exposure},
-        uAdaptive:{value:settings.adaptiveExposure},uWhiteBalance:{value:SOLAR_WHITE_BALANCE},uReferenceIlluminance:{value:SOLAR_ILLUMINANCE},
-        uDiagnostic:{value:0},uDisplayResolution:{value:new THREE.Vector2(1,1)}}});
-    this.displayScene.add(new THREE.Mesh(this.geometry,this.displayMaterial));
+    this.display=new PathDisplay(this.geometry);this.convergence=new ImageConvergence(this.geometry);
     this.preview=new NavigationPreview(this.material.uniforms,this.geometry);
     this.material.uniforms.uTerrain.value=this.preview.terrain.texture;
     this.material.uniforms.uAnchorTerrain.value=this.preview.anchors.texture;
     this.material.uniforms.uLandCover.value=this.preview.cover.texture;
-    this.denoiser=new DisplayDenoiser(this.geometry);
-    this.exposureMeter=new ExposureMeter(this.geometry);
     this.diffusionMaterial=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
       vertexShader:'void main(){gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:cacheDiffusion,
       uniforms:{uFluence:{value:null},uFlux:{value:null},uDiffusion:{value:this.diffusionTextures[0]},uAbsorption:{value:this.diffusionTextures[1]},
@@ -207,12 +194,11 @@ export class HabitatRenderer {
     const preview=this.preview.compile(this.renderer,this.camera).then(()=>{this.previewReady=true;});
     // Submit small display programs before the long tracer, so they don't
     // start compiling only after its first sample.
-    const display=compileScene(this.renderer,this.displayScene,this.screenCamera,null);
-    const denoise=this.denoiser.compile(this.renderer),meter=this.exposureMeter.compile(this.renderer);
+    const display=this.display.compile(this.renderer),convergence=this.convergence.compile(this.renderer);
     const diffusion=compileScene(this.renderer,this.diffusionScene,this.screenCamera,this.cacheTargets[0]);
     const guides=compileScene(this.renderer,this.guideScene,this.screenCamera,this.guideTarget);
     const tracer=this.cameraPrograms.compile(this.renderer,this.screenCamera,this.targets[0]);
-    const support=Promise.all([display,denoise,meter,diffusion,guides]).then(()=>{this.supportReady=true;});
+    const support=Promise.all([display,convergence,diffusion,guides]).then(()=>{this.supportReady=true;});
     await Promise.all([preview,support,tracer]);
   }
 
@@ -225,6 +211,7 @@ export class HabitatRenderer {
   }
 
   setWeather(snapshot: WeatherSnapshot) {
+    if (this.convergence.reason) this.resetAccumulation();
     this.cloudMass=snapshot.stats.cloudMass;
     this.material.uniforms.uClouds.value=this.settings.clouds && this.cloudMass>0;
     this.updateBands(this.targets[0].width,this.targets[0].height);
@@ -264,7 +251,8 @@ export class HabitatRenderer {
     const liveWeather=s.clouds && !s.paused && s.pressure>0;
     // Retain the live estimate as a bounded warm start when pausing. Its weight
     // decays as the frozen field converges; the spectral sequence never rewinds.
-    if (this.liveWeather!==liveWeather) this.band=0;
+    if (this.liveWeather!==liveWeather) {this.band=0;this.convergence.reset();}
+    if (this.settings.stopWhenConverged!==s.stopWhenConverged) this.convergence.reset();
     this.liveWeather=liveWeather;
     this.particles.apply(s,preparedPopulations);
     const particleState=this.particles.key;
@@ -298,10 +286,7 @@ export class HabitatRenderer {
     u.uAirMajorant.value=(0.063+s.aerosol*this.particles.aerosolExtinction)*density*1.0001;
     u.uSteps.value = { fast: 28, balanced: 56, high: 112 }[s.quality];
     u.uDiagnostic.value = ['natural', 'transmission', 'density', 'cloud'].indexOf(s.diagnostic);
-    this.displayMaterial.uniforms.uDiagnostic.value=u.uDiagnostic.value;
-    this.exposure=s.exposure;this.adaptiveExposure=s.adaptiveExposure;
-    this.displayMaterial.uniforms.uAdaptive.value=s.adaptiveExposure;
-    this.denoise=s.denoise;
+    this.display.apply(s);
     const terrainState=JSON.stringify([s.radius,s.length,s.terrainHeight,s.windowFraction,s.quality]);
     if (terrainState!==this.terrainState) this.preview.resizeAtlas(...terrainAtlasSize(s));
     const physicalState=JSON.stringify([scalar,particleState,s.sunAzimuth,s.sunElevation,s.mirrorTilt,s.lightMode,s.quality,s.diagnostic]);
@@ -326,7 +311,7 @@ export class HabitatRenderer {
     for (const texture of this.diffusionTextures) texture.needsUpdate=true;
   }
 
-  private resetAccumulation() {this.samples=0;this.historySamples=0;this.band=0;this.meterValue=null;this.exposureMeter.invalidate();this.guidesDirty=true;this.accumulation++;}
+  private resetAccumulation() {this.samples=0;this.historySamples=0;this.band=0;this.convergence.reset();this.exposureMeter.invalidate();this.guidesDirty=true;this.accumulation++;}
 
   /** The cache holds only scattered light from clouds. */
   private get cacheActive() {
@@ -438,7 +423,7 @@ export class HabitatRenderer {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     const size=this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    this.displayMaterial.uniforms.uDisplayResolution.value.copy(size);
+    this.display.resize(size.x,size.y);
     const budget={fast:196608,balanced:1048576,high:4194304}[quality];
     const reduction=Math.min(1,Math.sqrt(budget/(size.x*size.y*scale*scale)));
     const x=Math.max(16,Math.floor(size.x*scale*reduction)),y=Math.max(16,Math.floor(size.y*scale*reduction));
@@ -451,12 +436,10 @@ export class HabitatRenderer {
 
   render(interacting=false) {
     const now=performance.now();
-    this.exposureMeter.adaptation.update((now-this.lastDisplayTime)/1000);this.lastDisplayTime=now;
-    const exposure=this.exposure*(this.adaptiveExposure ? this.exposureMeter.adaptation.exposure(SOLAR_ILLUMINANCE) : 1);
-    this.displayMaterial.uniforms.uExposure.value=exposure;
+    const exposure=this.display.update(now);
     this.camera.updateMatrixWorld();
     const changed=!this.camera.matrixWorld.equals(this.previousCamera);
-    if (changed) {
+    if (changed || (interacting && this.convergence.reason)) {
       this.resetAccumulation();this.previousCamera.copy(this.camera.matrixWorld);
     }
     if(changed || interacting) this.lastMovement=performance.now();
@@ -474,12 +457,16 @@ export class HabitatRenderer {
     // estimates are bounded running averages; static scenes use the exact mean.
     const bounded=this.liveWeather || (cacheActive && this.cacheIteration<CACHE_WARMUP);
     if(this.mode==='preview') {
-      this.preview.render(this.renderer,this.camera,exposure,this.adaptiveExposure);
+      this.preview.render(this.renderer,this.camera,exposure,this.settings.adaptiveExposure);
       if (!physicalReady) {this.work.preview(null,null);return true;}
       if (cacheActive && this.diffusionDirty) this.updateDiffusion();
       this.work.preview(cacheActive ? {pixels:this.cachePaths(),draw:()=>this.advanceCache()} : null,
         natural && this.surfaceSample<SURFACE_FILL ? {pixels:this.surfacePaths(),draw:()=>this.advanceSurface(cacheActive,bounded)} : null);
       return true;
+    }
+    if (this.stopReason) {
+      if (this.display.dirty) this.work.submit('preview',1,()=>this.display.show(this.renderer,this.targets[this.targetIndex],this.guideTarget,this.historySamples));
+      return false;
     }
     // Budgets count paths, independently of image size and adaptive band size.
     if (cacheActive && this.cacheBudget>=this.cachePaths()) {
@@ -507,7 +494,7 @@ export class HabitatRenderer {
       this.material.uniforms.uSample.value=this.samples;
       // Keep the spectral sequence advancing after the temporal weight saturates.
       // A 1/32 update weight smooths live weather and a warming cache.
-      const warming=bounded || (this.material.uniforms.uSurfaceCache.value && this.surfaceSample<SURFACE_FILL);
+      const warming=bounded || (natural && this.material.uniforms.uSurfaceCache.value && this.surfaceSample<SURFACE_FILL);
       const history=warming ? Math.min(this.historySamples,31) : this.historySamples;
       this.material.uniforms.uHistory.value=history;
       this.material.uniforms.uPrevious.value=previous.textures[0];
@@ -529,13 +516,10 @@ export class HabitatRenderer {
       }
       if (++this.band<this.bands) return;
       this.band=0;this.targetIndex=1-this.targetIndex;this.guidesDirty=false;
-      this.displayMaterial.uniforms.uImage.value=this.denoise && this.material.uniforms.uDiagnostic.value===0
-        ? this.denoiser.filter(this.renderer,target,this.guideTarget,history+1) : target.textures[0];
-      if(this.adaptiveExposure && this.material.uniforms.uDiagnostic.value===0 && (this.samples===0 || (this.samples+1)%8===0))
-        this.exposureMeter.measure(this.renderer,target.textures[0]);
-      this.renderer.render(this.displayScene,this.screenCamera);
+      this.display.show(this.renderer,target,this.guideTarget,history+1,this.samples+1);
       this.historySamples=history+1;
       this.samples++;
+      void this.convergence.check(this.renderer,target,history+1,this.settings.stopWhenConverged && !warming,!cacheActive);
       complete=true;
     });
     return complete;
@@ -543,18 +527,7 @@ export class HabitatRenderer {
 
   luminance() {
     if(this.mode==='preview' || this.samples===0) return null;
-    if(this.meterBusy) return this.meterValue;
-    this.meterBusy=true;
-    const accumulation=this.accumulation;
-    const target=this.targets[this.targetIndex];
-    const pixels=new Float32Array(5*5*4);
-    void this.renderer.readRenderTargetPixelsAsync(target,Math.floor(target.width/2)-2,Math.floor(target.height/2)-2,5,5,pixels)
-      .then(()=>{
-        if(accumulation!==this.accumulation) return;
-        let sum=0;for(let i=1;i<pixels.length;i+=4) sum+=pixels[i];
-        this.meterValue=sum/25*SOLAR_ILLUMINANCE;
-      }).finally(()=>{this.meterBusy=false;});
-    return this.meterValue;
+    return this.exposureMeter.sightline(this.renderer,this.targets[this.targetIndex],this.samples);
   }
 
   get clearAirBlueExtinction() {
@@ -562,14 +535,14 @@ export class HabitatRenderer {
   }
 
   dispose() {
-    this.geometry.dispose(); this.material.dispose();this.displayMaterial.dispose();
+    this.geometry.dispose(); this.material.dispose();this.display.dispose();this.convergence.dispose();
     for (const target of [...this.targets,...this.cacheTargets,...this.surfaceTargets]) target.dispose();
     for (const texture of this.diffusionTextures) texture.dispose();
     this.diffusionMaterial.dispose();
     this.cameraPrograms.dispose();
     this.weather.dispose();this.cloudBounds.dispose();
     this.particles.dispose();
-    this.preview.dispose();this.denoiser.dispose();this.exposureMeter.dispose();
+    this.preview.dispose();
     this.work.dispose();
     this.renderer.dispose();
   }

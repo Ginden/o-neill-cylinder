@@ -74,6 +74,12 @@ light, day against night.
 measurements always use the raw estimate. Turn it off in Display to see the
 raw sampling noise.
 
+**Automatic stopping** saves power when the camera is still. “Stop when
+converged” is enabled in Display by default. The status distinguishes a
+settled image from reaching its sample limit; camera and physical setting
+changes resume rendering. Disable it for longer measurements. Live weather
+keeps rendering.
+
 ## Development
 
 | Command | What it does |
@@ -86,7 +92,10 @@ raw sampling noise.
 | `node scripts/profile-gpu.mjs <mode>` | Pass GPU timings, cold compile and atlas checks; run one renderer at a time (same environment as benchmark) |
 | `node scripts/benchmark-weather.mjs` | Measure CPU weather steps and cloud-cache coefficient refreshes |
 
-The GPU profiler accepts `compile`, `perf`, `extra` and `correct` modes.
+The GPU profiler accepts `compile`, `perf`, `cache`, `idle`, `extra` and
+`correct` modes. `cache --legacy-cache` compares the original cache budget;
+`idle` checks stopping and resuming with real paths in a dark scene. Throughput
+benchmarks and the glass audit disable automatic stopping.
 
 Browser tests need Chromium: `npx playwright install chromium`, or set
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an existing one. They run on SwiftShader
@@ -307,6 +316,14 @@ path tracing in the mean (see *Accuracy*) and cuts noise per unit of work
   crude stand-in for night vision.
 - **Tone mapping** is AgX (Blender/Filament constants): highlights go to
   white like film, neutrals stay neutral, black stays black.
+- **Automatic stopping** estimates RMS luminance error from the raw second
+  moments every 32 samples after 128 samples, and requires three stable checks
+  below 1%. A 2,048-sample limit bounds static refinement after initial cache
+  warming. Paused cloud-cache images use that limit rather than interpreting
+  correlated cache noise as independent camera noise. “Converged” describes
+  display convergence; it does not certify the physical model or lighting
+  caches. Display controls and brightness adaptation can redraw a stopped
+  image without tracing again.
 
 ### Weather
 
@@ -446,6 +463,8 @@ illustrations, not habitat predictions.
 | `src/physics.ts`, `src/optics.ts` | Hydrostatics, thermodynamics, window, glass and mirror geometry |
 | `src/weather/` | Moist solver and its worker |
 | `src/render/renderer.ts` | GPU passes: tracing bands, accumulation, cloud cache, surface light cache, display |
+| `src/render/path-display.ts` | Display reconstruction, metering, exposure and redraws without tracing |
+| `src/render/convergence.ts`, `shaders/convergence.glsl` | Image-error reduction and static-render stopping |
 | `src/render/cache.ts` | Cloud cache grid and diffusion coefficients |
 | `src/render/shaders/transport.glsl` | The path tracer |
 | `src/render/shaders/cache.glsl`, `cache-diffusion.glsl` | Cache lookup and deep-cloud diffusion solve |
