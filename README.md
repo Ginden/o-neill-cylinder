@@ -290,7 +290,8 @@ therefore use a cache too:
   tracing work until 64 samples, and it also fills while you move; then it
   refines with a thirty-second. Moving the camera keeps it, including Ground
   walking.
-- **Camera paths** go on from their first surface without roulette. At their
+- **Camera paths** use Russian roulette after their first surface, with at
+  least 25% survival. Surviving paths are reweighted to retain energy. At their
   second surface, sunlight is sampled exactly and the rest comes from the
   atlas. Until the atlas has 64 samples, the image is a running average, so
   its early state fades out.

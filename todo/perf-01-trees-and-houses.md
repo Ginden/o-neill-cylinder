@@ -199,3 +199,33 @@ reproduced by `.local/objects-resolved-long01.mjs`.
 **This task remains open for runtime optimization.** A possible next experiment
 is an exact maximum reduction of the baked terrain and anchor heights, to
 replace the loose global height bound when skipping the empty core.
+
+## First-surface continuation (2026-11-10)
+
+Cached camera paths had forced every first-surface continuation to reach a
+second surface. A 25% roulette survival floor now retains the expected energy
+while avoiding most weak continuations. Full removal of the floor was faster,
+but the 25% floor gives better variance per render time in both tested views.
+
+The controlled comparison holds the **same 256-sample atlas** fixed for all
+three variants, with no clouds, at 1280 × 720 and 128 samples per variant.
+The normal GPU queue supplies adaptive bands and timing; a separate 64-sample
+phase measures performance without image readbacks. This avoids an earlier
+probe error where external timing disabled band feedback and kept tiny bands.
+
+| View | Forced continuation | 25% floor | Pixel variance ratio | Variance × GPU time ratio | Largest block difference |
+| --- | --- | --- | --- | --- | --- |
+| Valley | 165.42 ms | 79.73 ms | 1.401 | 0.675 | 2.51 combined SE |
+| Ground | 188.77 ms | 89.84 ms | 1.400 | 0.666 | 2.18 combined SE |
+
+Mean Y is 0.0193735693 / 0.0193745033 in Valley and
+0.0155593723 / 0.0155592081 in Ground. Per-sample block variance ratios are
+1.427 and 1.374; their variance × time ratios are 0.688 and 0.654.
+Thus individual samples are noisier, but equal render time gives about a
+third less variance. Ordinary roulette with no floor gives pixel variance ×
+time ratios 0.696 / 0.763, worse than the retained floor.
+
+`npm run check` and all 57 browser tests pass. Reproduce with
+`scripts/compare-continuation.mjs`; data is `/tmp/roulette-variance01.json`.
+The original 35–45 ms absolute target remains unmet; this measured improvement
+is retained while further geometry optimization continues.

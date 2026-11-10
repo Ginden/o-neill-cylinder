@@ -605,14 +605,14 @@ void advancePath(inout PathState s,int limit,int maxEvents,int dropletLimit,bool
     if (!alive) {s.done=true;return;}
     // Direct lighting is already estimated above. Terminate weak continuation
     // paths from the first event; surviving paths retain their expected energy.
-    // Camera paths bound for the surface atlas all go on to their second
-    // surface: rouletting a dark first surface left most samples empty and a
-    // few very bright.
-    if (s.order>=1 && roulette && !(s.surfaceCache && s.surfaces==1)) {
+    // A continuation floor limits rare bright samples at dark first surfaces
+    // without paying for a second surface on every cached camera path.
+    if (s.order>=1 && roulette) {
       // A compulsory 5% loss per collision makes the hundreds of conservative
       // droplet scatterings in fog exponentially rare, extremely bright paths.
       // Still terminate weak paths, but let unit-throughput cloud paths live.
       float survival=min(s.cloudPath ? 1.0 : 0.95,maxComponent(s.beta)/average(s.ru));
+      if (s.surfaceCache && s.surfaces==1) survival=max(survival,0.25);
       if (randomValue()>=survival) {s.done=true;return;}
       s.beta/=survival;
     }

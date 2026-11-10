@@ -131,6 +131,13 @@ proposed fix and how to check it.
   unresolved. Full evidence
   and reproduction files are in [perf-01](perf-01-trees-and-houses.md#implementation-status-2026-11-10).
 
+The first-surface continuation follow-up roughly halves cached camera cost:
+at 1280 × 720 it falls from 165/189 ms to 80/90 ms in Valley/Ground. A 25%
+roulette survival floor preserves block means within 2.51 combined standard
+errors. Per-pixel variance rises 40%, but variance × GPU time falls 32–33%.
+The same populated atlas is frozen for all variants; adaptive queue timings
+are measured separately from image readback. All 57 browser tests pass.
+
 Tasks **perf-01, perf-02, perf-03 and perf-04** remain open. The
 latest geometry run measures clear GPU busy fractions of 0.76–0.90 and
 humid 0.83–0.84, below perf-04's gate; timing/latency comparisons still need
