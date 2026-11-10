@@ -281,6 +281,33 @@ float nextObjectCell(vec3 p,vec3 d,vec2 g,float spacing) {
   return min(angular,axial);
 }
 
+#ifdef BAKED_TERRAIN
+// Maximum height of every object whose footprint overlaps this cell. The
+// mip pyramid uses maxima, so each skipped interval is certified empty.
+float objectBoundSkip(vec3 p,vec3 d,vec2 g,float radius,float safe,float limit){
+ if(uObjectBoundsLevels==0)return 0.0;
+ vec2 domain=vec2(2.0*PI*uRadius,uLength),spacing=domain/vec2(uObjectBoundsGrid);
+ int level=int(clamp(floor(log2(max(1.0,4.0*safe/min(spacing.x,spacing.y)))),0.0,float(uObjectBoundsLevels-1)));
+ float cross=p.x*d.y-p.y*d.x;
+ vec2 biased=g+sign(vec2(cross,d.z))*vec2(uRadius,uLength)*2e-6;
+ biased.x=mod(biased.x,domain.x);biased.y+=uLength*.5;
+ ivec2 cell=clamp(ivec2(floor(biased/spacing)),ivec2(0),uObjectBoundsGrid-1)>>level;
+ float height=texelFetch(uObjectBounds,cell,level).r+.00005;
+ if(uRadius-radius<=height)return 0.0;
+ vec2 low=vec2(cell<<level)*spacing,high=min(vec2((cell+1)<<level),vec2(uObjectBoundsGrid))*spacing;
+ float edge=limit;
+ if(abs(cross)>1e-12){
+  float arc=(cross>0.0?high.x:low.x)-g.x;
+  if(arc*cross<0.0)arc+=sign(cross)*domain.x;
+  float delta=arc/uRadius,s=sin(delta),c=cos(delta),denominator=c*cross-s*dot(p.xy,d.xy);
+  if(abs(denominator)>1e-12){float t=radius*radius*s/denominator;if(t>=0.0)edge=min(edge,t);}
+ }
+ if(abs(d.z)>1e-10)edge=min(edge,max(0.0,((d.z>0.0?high.y:low.y)-uLength*.5-p.z)/d.z));
+ float skip=min(edge,emptyCylinderInterval(p,d,max(0.0,uRadius-height),edge).y);
+ return skip>max(safe,.0001)?skip:0.0;
+}
+#endif
+
 bool landObjects=true;
 float traceObjects(vec3 p,vec3 d,float limit,bool shadow,out vec4 normalKind,out vec2 id) {
   normalKind=vec4(0.0);id=vec2(0.0);
@@ -321,6 +348,12 @@ float traceObjects(vec3 p,vec3 d,float limit,bool shadow,out vec4 normalKind,out
     // to ground arc length, then leave a 2 m pad above the height bound. The
     // pad permits metre-sized progress without creeping toward the canopy.
     float canopy=max(CANOPY_TOP,0.02928+1.5*CROWN_RADIUS*uRadius/max(r,0.1*uRadius)+0.002);
+#ifdef BAKED_TERRAIN
+    float safe=above>canopy||empty>0.001 ? max(above>canopy?.001*scale:.000025,min(best-t,max(empty,(above-canopy)/approach))) : 0.0;
+    // The global empty core handles a possible angle reversal across the axis.
+    float skip=objectBoundSkip(q,d,g,r,safe,t<enter?min(best-t,enter-t):best-t);
+    if(skip>0.0){t+=skip;continue;}
+#endif
     if (above>canopy || empty>0.001) {
       t+=max(above>canopy ? 0.001*scale : 0.000025,min(best-t,max(empty,(above-canopy)/approach)));continue;
     }

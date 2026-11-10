@@ -31,7 +31,8 @@ try {
       const fields = {
         '': 'renderer preview camera canvas scene screenCamera material cameraPrograms targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets display denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration cacheBudget stopReason convergence transportOptics work band bands raySize samples mode resetAccumulation resetSurface resetCache',
         cameraPrograms:'diagnosticMaterial use', display:'scene material', convergence:'scene material target',
-        preview: 'bakeScene bakeCamera terrainMaterial terrain lightMaterial light bakeMesh scene materials prepare invalidate',
+        'preview.objectBounds':'scene camera mesh upperMaterial upperTarget bakeMaterial reduceMaterial target',
+        preview: 'objectBounds bakeScene bakeCamera terrainMaterial terrain lightMaterial light bakeMesh scene materials prepare invalidate',
         work: 'submit record activeWork externalTiming size poll surface', 'work.surface': 'observe',
         denoiser: 'scene camera material targets', exposureMeter: 'scene camera material target'
       };
@@ -65,7 +66,7 @@ try {
         requireFields(habitat);
         const constructMs = performance.now() - t;
         habitat.resize(W, H, 'balanced', 1);
-        const r = habitat.renderer, gl = r.getContext(), p = habitat.preview;
+        const r = habitat.renderer, gl = r.getContext(), p = habitat.preview, b=p.objectBounds;
         // Change an integer used throughout terrain and object placement. A
         // small float perturbation has too few distinct float32 values and
         // can accidentally reuse a previous driver's cached program.
@@ -79,6 +80,9 @@ try {
           ['terrain bake', p.bakeScene, p.bakeCamera, p.terrainMaterial, p.terrain, () => { p.bakeMesh.material = p.terrainMaterial; }],
           ['sun bake', p.bakeScene, p.bakeCamera, p.lightMaterial, p.light, () => { p.bakeMesh.material = p.lightMaterial; }],
           ['raster preview', p.scene, habitat.camera, p.materials[0], null],
+          ['object occupancy/anchor maxima', b.scene, b.camera, b.upperMaterial, b.upperTarget, () => { b.mesh.material=b.upperMaterial; }],
+          ['object height bounds', b.scene, b.camera, b.bakeMaterial, b.target, () => { b.mesh.material=b.bakeMaterial; }],
+          ['object bound reduction', b.scene, b.camera, b.reduceMaterial, b.target, () => { b.mesh.material=b.reduceMaterial; }],
           ['guides', habitat.guideScene, habitat.screenCamera, habitat.guideMaterial, habitat.guideTarget],
           ['diagnostic', habitat.scene, habitat.screenCamera, habitat.cameraPrograms.diagnosticMaterial, habitat.targets[0], () => habitat.cameraPrograms.use(false)],
           ['path tracer', habitat.scene, habitat.screenCamera, habitat.material, habitat.targets[0], () => habitat.cameraPrograms.use(true)],
@@ -88,7 +92,7 @@ try {
           ['display', habitat.display.scene, habitat.screenCamera, habitat.display.material, null],
           ['meter', habitat.exposureMeter.scene, habitat.exposureMeter.camera, habitat.exposureMeter.material, habitat.exposureMeter.target]
         ];
-        for (const material of [p.terrainMaterial, p.lightMaterial, ...p.materials, habitat.guideMaterial, habitat.material, habitat.cameraPrograms.diagnosticMaterial, habitat.convergence.material]) inject(material);
+        for (const material of [p.terrainMaterial, p.lightMaterial, ...p.materials, b.bakeMaterial, habitat.guideMaterial, habitat.material, habitat.cameraPrograms.diagnosticMaterial, habitat.convergence.material]) inject(material);
         const rows = {}, programs = [];
         const start = performance.now();
         for (const [name, scene, camera, material, target, setup] of jobs) {

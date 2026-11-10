@@ -237,3 +237,56 @@ block differences below 0.018 combined SE and unchanged variance. The 940 × 800
 cached probe measures approximately 65/69 ms in Valley/Ground. All 57 browser
 tests pass. The 35–45 ms target remains unmet; see the baked-terrain follow-up
 in [perf-03](perf-03-shader-compile.md#baked-terrain-specialization-2026-11-10).
+
+
+## Conservative object-height bounds (2026-11-10)
+
+A maximum-height pyramid now bounds all crowns and possible roofs whose
+footprints overlap each ground cell. Maximum filtering bounds interpolated
+land-cover occupancy, tree height and half-precision anchors; reductions use
+maxima, never averages. The bake includes candidates from both sides of the
+angular seam. A sparse seam regression first failed by 40 m and passes after
+adding those wrapped candidates. The table is invalidated before geometry
+changes and ordinary DDA remains available until its replacement is queued.
+
+The pyramid shares the anchor grid, with power-of-two padding and R16F levels.
+Default storage is about 11 MiB; the temporary RGBA16F upper-filter target is
+about 25 MiB. Preview programs retain priority over transport compilation.
+The bound only certifies empty intervals; shape intersections remain analytic.
+
+Before hardware benchmarking was deferred at the user's request, a stable
+alternating prototype measured 63.05–63.16 / 51.28–51.67 ms in Valley and
+68.27–69.32 / 52.34–52.68 ms in Ground (baseline / height bounds, 940 × 800).
+These are **prototype measurements**, not final validation of the production
+integration. A six-case SwiftShader comparison found no missing/extra objects
+or changed identities; maximum hit-distance difference was below 4 mm.
+
+The two new CPU-rendered browser regressions check real crown/roof hits
+against every mip level, sparse seam-crossing crowns, nearest intersections,
+and invalidation before same-size terrain rebakes. `npm run check` passes
+(55 unit tests), as do all 59 browser tests on SwiftShader. The 35–45 ms target and native 1280 × 720 block-mean/variance checks
+remain open. When a clean GPU window is available, run:
+
+```
+node scripts/compare-object-bounds.mjs e72dd90
+node scripts/profile-gpu.mjs perf
+node scripts/profile-startup.mjs
+```
+
+The comparison disables both lighting caches, reports cloud mass, and measures
+GPU timing separately from image readbacks. It reads baseline shader sources
+from Git, so keep the referenced history available.
+
+Rejected experiments: primary-object rasterization matched almost every hit,
+but its extra pass did not save enough tracing time; adding a traversal branch
+also made the transport shader much slower. Seeding the existing pending-hit
+record removed that compiler regression, but total cost still did not improve.
+Short object-first shadow prefixes (15–60 m) cost 68–76 ms rather than 62–69 ms
+and were removed. Early procedural rejection before object frames also did not
+improve runtime.
+
+Evidence: `/tmp/object-bounds01-upper-perf.json`,
+`/tmp/object-bounds01-swift-geometry.json`,
+`/tmp/object-bounds01-browser-seam{,-fixed}.log`,
+`/tmp/primary-raster01-{geometry,pending-perf}.json`, and
+`/tmp/shadow-prefix01-perf.json`.

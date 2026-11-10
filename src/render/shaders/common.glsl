@@ -29,6 +29,9 @@ uniform sampler2D uAnchorTerrain;
 const bool uCachedTerrain=true;
 // A runtime stencil loop prevents speculative terrain normals on object hits.
 uniform int uNormalSamples;
+uniform sampler2D uObjectBounds;
+uniform ivec2 uObjectBoundsGrid;
+uniform int uObjectBoundsLevels;
 #else
 uniform bool uCachedTerrain;
 const int uNormalSamples=4;

@@ -21,10 +21,10 @@ npm ci
 npm run dev        # then open http://127.0.0.1:5173/
 ```
 
-With a cold driver cache on an RTX 5070, the navigation preview appears in
-about 1.7 s and the first traced image in about 9 s. Programs compile
-asynchronously where supported, with progress shown in the view. A remaining
-driver stall can still freeze the preview for about 2.2 s during a cold compile.
+The navigation preview appears while shaders and particle tables prepare.
+Programs compile asynchronously where supported, with progress shown in the
+view. Cold compilation can still cause a multi-second driver pause; startup
+and image-quality measurements for the new object-height pyramid are pending.
 Devices without parallel compilation retain first-use compilation; software
 rendering works but is slow.
 
@@ -91,6 +91,7 @@ keeps rendering.
 | `node scripts/benchmark.mjs` | Measure samples/s, UI cadence and input-to-preview latency (see below) |
 | `node scripts/profile-gpu.mjs <mode>` | Pass GPU timings, cold compile and atlas checks; run one renderer at a time (same environment as benchmark) |
 | `node scripts/profile-startup.mjs` | Cold NVIDIA/OpenGL startup and pointer-to-completed-preview latency; same GPU environment |
+| `node scripts/compare-object-bounds.mjs <git-ref>` | Exact 1280 × 720 image means, variance and GPU timings against baseline shaders |
 | `node scripts/benchmark-weather.mjs` | Measure CPU weather steps and cloud-cache coefficient refreshes |
 
 The startup profiler launches Chromium with a private, empty NVIDIA shader
@@ -192,6 +193,9 @@ and surface work if a slow GPU cannot accept both.
   3D frame. Hits carry their material, identity and analytic normal into
   transport and the denoiser's guides.
   Terrain height and land cover are baked into GPU atlases of up to 4096².
+  A conservative object-height pyramid bounds crowns and roofs, including
+  footprints across cell edges and the angular seam. Rays skip space above
+  these maxima; it does not replace object intersections or approximate light.
 - **Materials** are diffuse spectra defined at 440, 550 and 680 nm (assumed,
   not measured). The river is a rough dielectric mirror over dark water.
 - **Night**: settlements have 2 cd/m², 2800 K lamps; there are no stars.

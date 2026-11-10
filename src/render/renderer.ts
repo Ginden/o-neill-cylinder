@@ -192,7 +192,8 @@ export class HabitatRenderer {
     if (!prepareCompilation(this.renderer)) return;
     this.previewReady=false;this.supportReady=false;
     const preview=this.preview.compile(this.renderer,this.camera).then(()=>{this.previewReady=true;});
-    await preview;
+    const bounds=this.preview.objectBounds.compile(this.renderer);
+    await Promise.all([preview,bounds]);
     // Let the already scheduled worker frame submit its first preview before
     // the heavier programs enter the driver's compilation queue.
     await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
@@ -202,7 +203,7 @@ export class HabitatRenderer {
     const diffusion=compileScene(this.renderer,this.diffusionScene,this.screenCamera,this.cacheTargets[0]);
     const guides=compileScene(this.renderer,this.guideScene,this.screenCamera,this.guideTarget);
     const tracer=this.cameraPrograms.compile(this.renderer,this.screenCamera,this.targets[0]);
-    const support=Promise.all([display,convergence,diffusion,guides]).then(()=>{this.supportReady=true;});
+    const support=Promise.all([display,convergence,diffusion,guides,bounds]).then(()=>{this.supportReady=true;});
     await Promise.all([preview,support,tracer]);
   }
 

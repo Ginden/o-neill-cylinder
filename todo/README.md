@@ -270,3 +270,18 @@ startup probe waits for completed GPU previews with unchanged production
 shaders and an empty private NVIDIA cache: first preview 1.73 s, first sample
 9.06 s, maximum drag latency 2.20 s. Separate transport-pass programs worsened
 the cold pause to 9.47 s and were rejected. Perf-01 and perf-03 remain open.
+
+
+The object-height pyramid is now implemented, with maximum-filtered shape
+bounds, cylindrical footprint overlap and wrapped seam candidates. A sparse
+seam regression exposed a 40 m underbound, which is fixed. All 55 unit and
+59 SwiftShader browser tests pass. A prior native prototype measured camera
+costs around 51–53 ms, versus 63–69 ms; final production timing, exact image
+comparison and startup latency are **pending**, with hardware benchmarks
+deferred at the user's request. The tracked comparison script accepts a Git
+baseline and the compile profiler includes the three new programs.
+
+Further perf-02 trials remain rejected: matching static relaxation while
+refreshing eightfold less often increased variance 29.62×; shortening cache
+paths shifted humid mean brightness by 17.9%. Tasks perf-01 through perf-04
+remain open. No completion claim follows from these partial improvements.
