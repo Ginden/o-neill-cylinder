@@ -76,3 +76,44 @@ pass, including a slow-device preview fairness fix. The GPU utilization gate
 and pre-change interaction-latency comparison are not yet verified. Current
 measurements and exact remaining gates are recorded in
 [the task index](README.md#progress-2026-11-10); this task remains open.
+
+## Scheduler and latency follow-up (2026-11-10)
+
+A full queue now waits **1 ms**, then posts a message task that resets timer
+nesting. Free slots still fill immediately. Resetting nesting with a zero-delay
+timer was rejected: it polled about 50,000 times/s. The retained 1 ms path
+polls roughly 825–915 times/s. Camera/cache targets remain 12/8 ms; an 8/6 ms
+trial reduced throughput from 14.76 to 11.37 samples/s and was removed.
+
+A 31-interaction, same-code comparison restores the prior one-slot capacity
+and fixed partitions only in the benchmark's fetched modules. It retains the
+current transport, so geometry correctness changes do not confound latency:
+
+| Policy | Samples/s | Median state-to-preview | 95th percentile | Maximum |
+| --- | --- | --- | --- | --- |
+| One slot, original partitions/poll | 13.36 | 16.7 ms | 33.4 ms | 33.6 ms |
+| Two slots, retained 1 ms poll | 14.96 | 16.7 ms | 16.9 ms | 18.2 ms |
+
+Steady, navigation and particle phases all retain 60 fps, 16.8 ms maximum
+frame gaps, and no long main-thread tasks. The latency comparison is now
+verified. `.local/latency04-ui.mjs` reproduces it; `PRE_PIPELINE=1` enables
+the controlled baseline. Artifacts: `/tmp/latency04-{one-band,one-ms-poll}.json`.
+
+The utilization requirement is **still open**. The additional
+`scripts/profile-utilization.mjs` reports NVIDIA GPU 0's hardware activity
+and whole-submission elapsed GPU queries, with the same four scenes and a
+12-second window per scene. `--legacy-poll` restores nested polling; the
+usual benchmark GPU environment and Vite server are required.
+
+After the continuation optimization, mean hardware activity is 99.49% clear,
+95.24% without objects, 98.18% with empty clouds, and 99.73% humid. The fast
+object-free case remains below 97%. Whole-submission query fractions are
+0.856/0.929/0.960/0.842; draw-only sums omit additional work too, so these
+measurements are reported separately, not substituted silently for one
+another. Hardware idle activity is zero between browser workloads.
+`/tmp/utilization04-current.json` contains the samples and exact intervals.
+
+`npm run check` passes (54 unit tests), and the six queue/clearing browser
+checks passed during the shorter-target trial. The retained 12/8 ms targets
+are the original tested values; the final scheduling change only alters the
+yield between bounded submissions.

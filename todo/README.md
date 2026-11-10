@@ -104,8 +104,7 @@ proposed fix and how to check it.
   that preview fix, and all five queue/clearing tests passed after it. The
   interrupted-sample and live-history comparisons remain unchanged and pass.
   The hardware UI benchmark reports 60 fps, max gap 16.8 ms, no long tasks,
-  and 30.3 ms sent-state-to-preview latency. A same-code pre-change latency
-  baseline still needs measurement. The utilization gate is also unmet:
+  and 30.3 ms sent-state-to-preview latency. The later same-code baseline below verifies latency. The utilization gate is also unmet:
   draw-timed busy fractions are 0.966 clear, 0.932 without trees, 0.957 with
   empty clouds and 0.977–0.983 humid. A separate 64-sample whole-submission
   timing probe measures 0.968 clear and 0.975 without trees; it includes GPU
@@ -137,6 +136,14 @@ roulette survival floor preserves block means within 2.51 combined standard
 errors. Per-pixel variance rises 40%, but variance × GPU time falls 32–33%.
 The same populated atlas is frozen for all variants; adaptive queue timings
 are measured separately from image readback. All 57 browser tests pass.
+
+The perf-04 follow-up retains a real 1 ms yield between full-queue polls
+and resets timer nesting with a message task. At 31 controlled interactions,
+95th-percentile preview latency improves from 33.4 to 16.9 ms, throughput
+from 13.36 to 14.96 samples/s, with 60 fps and 16.8 ms maximum UI gaps.
+Hardware utilization is 99.49/95.24/98.18/99.73% in the four scenes; the fast
+object-free case still misses 97%, so perf-04 remains open. The tracked
+hardware profiler keeps these measurements separate from GL query sums.
 
 Tasks **perf-01, perf-02, perf-03 and perf-04** remain open. The
 latest geometry run measures clear GPU busy fractions of 0.76–0.90 and

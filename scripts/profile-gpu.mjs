@@ -51,6 +51,7 @@ try {
     let wake = null;
     channel.port1.onmessage = () => { const w = wake; wake = null; w?.(); };
     const channelTick = () => new Promise(resolve => { wake = resolve; channel.port2.postMessage(0); });
+    const queuedTick = async () => { await new Promise(resolve => setTimeout(resolve,1)); await channelTick(); };
     const gpuName = gl => {
       const info = gl.getExtension('WEBGL_debug_renderer_info');
       return gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
@@ -191,7 +192,7 @@ try {
       habitat.resetAccumulation();
     }
     async function run(label, options = {}) {
-      const { warm = 3, warmCache = 0, count = 12, tick = () => habitat.work.available ? channelTick() : timerTick() } = options;
+      const { warm = 3, warmCache = 0, count = 12, tick = () => habitat.work.available ? channelTick() : queuedTick() } = options;
       configure(options);
       if (warmCache) habitat.resetCache();
       const guard = performance.now();

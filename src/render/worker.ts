@@ -136,7 +136,11 @@ function frame(now: number) {
       // bands without wasting a whole vsync waiting for a fence to signal.
       if (renderer?.mode === 'path' && !renderer.stopReason && !state.interacting) {
         if (renderer.canSubmitGpuWork) {fastRefinement=true;refinementChannel.port2.postMessage(0);}
-        else refinementHandle = setTimeout(() => frame(performance.now()), 0);
+        else refinementHandle = setTimeout(() => {
+          // A message task resets timer nesting; retain a real 1 ms yield
+          // rather than letting nested polls clamp to 4 ms or spin at zero.
+          fastRefinement=true;refinementChannel.port2.postMessage(0);
+        }, 1);
       }
       else frameHandle = requestAnimationFrame(frame);
     }

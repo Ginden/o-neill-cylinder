@@ -161,7 +161,7 @@ The GPU queue holds at most two progressive submissions. Band partitions adapt
 from GPU timer queries (or conservative submit-to-fence elapsed time), with
 pixel floors and a 256-band ceiling. Small atlas draws share their camera
 submission and its measured time; cloud-cache bands submit separately.
-The worker fills an available slot with a message task and waits on a timer
+The worker fills an available slot with a message task and waits 1 ms on a timer
 when both slots are occupied. Preview slots alternate fairly between cloud
 and surface work if a slow GPU cannot accept both.
 
