@@ -73,26 +73,16 @@ vec3 objectAlbedo(vec3 p, float kind, vec2 id) {
   return tiles * (0.85 + 0.3 * hash(id + 113.0));
 }
 
-// Geometric normal from a tetrahedral stencil of the distance field. Small
-// objects need a short stencil; terrain uses 2 m, below the atlas texel but
-// above float cancellation.
-vec3 landNormal(vec3 p, float kind) {
-  float e = kind > 0.5 ? 0.0002 : 0.002;
-  vec3 gradient = vec3(0.0);
-  for (int i = 0; i < 4; i++) {
-    vec3 k = i == 0 ? vec3(1,-1,-1) : i == 1 ? vec3(-1,-1,1) : i == 2 ? vec3(-1,1,-1) : vec3(1);
-    float above, objectKind;
-    vec2 id;
-    float d = baseDistance(p + e * k, above);
-    if (kind > 0.5) d = min(d, objectDistance(p + e * k, above, objectKind, id));
-    gradient += k * d;
+// Terrain alone uses a tetrahedral stencil. Object normals come directly
+// from their ellipsoid or roof-plane intersection, without distance queries.
+vec3 terrainNormal(vec3 p) {
+  vec3 gradient=vec3(0.0);
+  for (int i=0;i<4;i++) {
+    vec3 k=i==0 ? vec3(1,-1,-1) : i==1 ? vec3(-1,-1,1) : i==2 ? vec3(-1,1,-1) : vec3(1);
+    float above;
+    gradient+=k*baseDistance(p+0.002*k,above);
   }
-  // A conservative object bound can be locally constant.
-  return dot(gradient, gradient) > 1e-16 ? normalize(gradient) : -normalize(vec3(p.xy, 0.0));
-}
-vec3 surfaceNormal(vec3 p) {
-  vec2 id;
-  return landNormal(p, landKind(p, id));
+  return dot(gradient,gradient)>1e-16 ? normalize(gradient) : -normalize(vec3(p.xy,0));
 }
 
 // Smooth terrain shading normal: central differences of the bilinear atlas over

@@ -174,7 +174,8 @@ vec3 cameraRay() {
 }
 
 vec3 diagnosticColor(vec3 ray) {
-  float distance=traceInterior(uCameraPosition,ray);
+  vec4 geometry;vec2 id;
+  float distance=traceInterior(uCameraPosition,ray,false,geometry,id);
   vec3 opticalDepth=vec3(0.0);
   float densityIntegral=0.0,liquidIntegral=0.0;
   vec3 airBeta=vec3(0.0),cloudBeta=vec3(0.0);

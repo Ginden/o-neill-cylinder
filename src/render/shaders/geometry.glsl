@@ -37,63 +37,42 @@ void glassPlate(float cosine,out vec4 reflectance,out vec4 transmittance) {
 // faster than TERRAIN_SLOPE × horizontal travel − vertical climb.
 const float TERRAIN_SLOPE = 1.5;
 
-float traceInterior(vec3 p, vec3 d) {
-  float boundary = boundaryDistance(p,d);
-  // The heightfield is bounded by 1.84 × relief, plus trees and roofs. Cross the
-  // guaranteed empty interior analytically, retaining hits on both sides.
-  float innerRadius=max(0.0,uRadius-1.84*uTerrainHeight-(uLandUse ? CANOPY_TOP : 0.0));
-  float a=dot(d.xy,d.xy),b=dot(p.xy,d.xy);
-  float discriminant=b*b-a*(dot(p.xy,p.xy)-innerRadius*innerRadius);
+float traceTerrain(vec3 p,vec3 d,float boundary) {
+  float innerRadius=max(0.0,uRadius-1.84*uTerrainHeight);
+  float a=dot(d.xy,d.xy),b=dot(p.xy,d.xy),disc=b*b-a*(dot(p.xy,p.xy)-innerRadius*innerRadius);
   float enter=1e20,leave=-1.0;
-  if (a>1e-10 && discriminant>0.0) {
-    float root=sqrt(discriminant);
-    enter=max(0.0,(-b-root)/a);leave=(-b+root)/a;
-  }
-  float t = 0.0;
-  float previous = 0.0;
+  if (a>1e-10 && disc>0.0) {float root=sqrt(disc);enter=max(0.0,(-b-root)/a);leave=(-b+root)/a;}
+  float t=0.0,previous=0.0;
   for (int i=0;i<320;i++) {
-    if (t>=enter && t<leave-EPS && t<boundary) {
-      previous=t;t=min(leave,boundary);continue;
-    }
+    if (t>=enter && t<leave-EPS && t<boundary) {previous=t;t=min(leave,boundary);continue;}
     vec3 q=p+d*t;
-    float radius=length(q.xy);
-    float phase=(atan(q.y,q.x)+PI*0.5)/SECTOR_ANGLE;
-    float landDistance=radius*sin(((1.0-uWindowFraction)*0.5-abs(fract(phase+0.5)-0.5))*SECTOR_ANGLE);
-    float above=uRadius-radius-terrainAt(q);
-    float wall=min(uRadius-radius,uLength*0.5-abs(q.z));
-    float kind;
-    vec2 id;
-    float object=objectDistance(q,above,kind,id);
-    float sdf=min(min(wall,max(above,-landDistance)),object);
+    float above,sdf=baseDistance(q,above);
     if (sdf<EPS || t>=boundary) {
       if (sdf<0.0) {
         float lo=previous,hi=t;
-        for (int j=0;j<12;j++) {
-          float mid=(lo+hi)*0.5;
-          if (surfaceDistance(p+d*mid)>0.0) lo=mid; else hi=mid;
-        }
+        for (int j=0;j<12;j++) {float mid=(lo+hi)*0.5,h;if (baseDistance(p+d*mid,h)>0.0) lo=mid;else hi=mid;}
         t=(lo+hi)*0.5;
       }
       return min(t,boundary);
     }
     previous=t;
+    float radius=length(q.xy),phase=(atan(q.y,q.x)+PI*0.5)/SECTOR_ANGLE;
+    float landDistance=radius*sin(((1.0-uWindowFraction)*0.5-abs(fract(phase+0.5)-0.5))*SECTOR_ANGLE);
     float rise=-dot(d.xy,q.xy)/max(radius,1e-6);
     float approach=max(TERRAIN_SLOPE*sqrt(max(0.0,1.0-rise*rise))-rise,0.1);
-    // The clipped terrain is an intersection: either bound separates it. The
-    // hull is analytic, so rays leaving through a window step straight to it.
     float step=min(boundary-t,max(max(above,0.0)/approach,-landDistance));
-    if (uLandUse && above>CANOPY_TOP+0.01) {
-      // Trees and roofs lie within CANOPY_TOP of the terrain. Empty occupancy
-      // blocks offer extra clearance only at their actual physical scale.
-      float canopy=(above-CANOPY_TOP)/approach;
-      if (canopy<step && above<0.25 && dot(textureLod(uLandCover,atlasCoordinates(q),4.0).ab,vec2(1))==0.0)
-        canopy=max(canopy,min(0.027,occupancyClearance(q,4.0,0.012)));
-      step=min(step,canopy);
-    } else step=min(step,object*0.85);
     t+=max(EPS*0.5,min(step,uRadius/16.0));
   }
-  // A grazing ray that exhausted the numerical budget must not leak sunlight.
   return min(t,boundary);
+}
+
+// One terrain march and one analytic object walk. Shadow queries may stop at
+// any obstruction; transport and guides receive the nearest kind/id/normal.
+float traceInterior(vec3 p,vec3 d,bool shadow,out vec4 normalKind,out vec2 id) {
+  float boundary=boundaryDistance(p,d),terrain=traceTerrain(p,d,boundary);
+  normalKind=vec4(0.0);id=vec2(0.0);
+  if (shadow && terrain<boundary-EPS*4.0) return terrain;
+  return traceObjects(p,d,terrain,shadow,normalKind,id);
 }
 
 float mirrorHit(vec3 p, vec3 d, int index) {
@@ -195,7 +174,7 @@ bool surfaceAtlasPoint(vec2 uv,out vec3 p) {
 vec3 interiorNormal(vec3 p) {
   if (abs(p.z)>=uLength*0.5-0.001) return vec3(0,0,-sign(p.z));
   if (windowAt(atan(p.y,p.x)) && abs(length(p.xy)-uRadius)<0.001) return -normalize(vec3(p.xy,0));
-  return surfaceNormal(p);
+  return terrainNormal(p);
 }
 
 // Endcaps: concrete and steel structure with concentric service terraces,
@@ -215,12 +194,6 @@ vec3 materialAlbedo(vec3 p, vec3 n, float kind, vec2 id) {
   if (windowAt(atan(p.y,p.x)) && abs(length(p.xy)-uRadius)<0.001) return vec3(0.38,0.43,0.46);
   return kind>0.5 ? objectAlbedo(p,kind,id) : groundAlbedo(p,n);
 }
-vec3 surfaceAlbedo(vec3 p, vec3 n) {
-  vec2 id;
-  float kind=landKind(p,id);
-  return materialAlbedo(p,n,kind,id);
-}
-
 // Shading normal: smooth terrain slopes with metre-scale relief, and leaf
 // clumps on crowns. The geometric normal still offsets and bounds new rays.
 vec3 shadingNormal(vec3 p,vec3 geometric,float kind,vec2 id) {

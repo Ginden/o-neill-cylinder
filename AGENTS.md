@@ -41,6 +41,8 @@ Tests or experiments that compare samples rendered at different times must set `
 
 **Terrain.** The GPU bakes terrain height and land-cover atlases (`preview.ts`, `terrain.glsl`) from `groundHeight` in `common.glsl`. `src/terrain.ts` is a CPU port sampled like the GPU's bilinear atlas (used by the eye-level Ground view); keep the two in sync — a browser test compares them.
 
+**Objects.** `traceInterior` returns the nearest terrain/object distance plus normal/kind/id; terrain normals never query objects. A forced-air estimate must preserve that hit record with its pending distance (`PathState.pendingGeometry`/`pendingId`). Object frames explicitly normalize trig results: software-renderer length error otherwise shifts metre-sized geometry at kilometre-scale coordinates. Keep the independent distance-field fixture in geometry tests separate from occupancy skipping.
+
 **Display.** `DisplayDenoiser` (SVGF-style à-trous, `denoise.glsl`) and the light meter are display-only; accumulation and readouts use raw values. `display.glsl` upsamples with clamped Catmull-Rom, then AgX tone mapping (`tonemap.glsl`) with optional adaptation (`vision.ts`).
 
 ## Tests

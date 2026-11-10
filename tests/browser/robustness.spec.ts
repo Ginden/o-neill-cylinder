@@ -65,7 +65,7 @@ test('rejects a device without linear float-texture filtering', async ({ page })
   expect(message).toMatch(/linear.*float/i);
 });
 
-test('switches cloud tracking and bands when a field gains and loses condensate', async ({ page }) => {
+test('switches cloud tracking when a field gains and loses condensate', async ({ page }) => {
   await openIsolatedPage(page);
   const states = await page.evaluate(async () => {
     const rendererModule = '/src/render/renderer.ts', settingsModule = '/src/settings.ts', weatherModule = '/src/weather/solver.ts';
@@ -77,8 +77,8 @@ test('switches cloud tracking and bands when a field gains and loses condensate'
     renderer.resize(512, 512, 'balanced', 1);
     const dry = { ...new WeatherSolver(settings).snapshot(), revision: 1 };
     const humid = { ...new WeatherSolver({ ...settings, humidity: 78 }).snapshot(), revision: 1 };
-    const states: { clouds: boolean; bands: number }[] = [];
-    const record = () => states.push({ clouds: renderer.material.uniforms.uClouds.value, bands: renderer.bands });
+    const states: boolean[] = [];
+    const record = () => states.push(renderer.material.uniforms.uClouds.value);
     renderer.setWeather(prepareWeather(dry,settings,renderer.transportOptics)); record();
     renderer.apply({ ...settings, exposure: 2 }); record();
     renderer.setWeather(prepareWeather(humid,settings,renderer.transportOptics)); record();
@@ -89,11 +89,5 @@ test('switches cloud tracking and bands when a field gains and loses condensate'
     renderer.dispose();
     return states;
   });
-  expect(states.map(state => state.clouds)).toEqual([false, false, true, true, false, true, false]);
-  expect(states[0].bands).toBe(states[1].bands);
-  expect(states[2].bands).toBeGreaterThan(states[0].bands);
-  expect(states[3].bands).toBe(states[2].bands);
-  expect(states[4].bands).toBe(states[0].bands);
-  expect(states[5].bands).toBe(states[2].bands);
-  expect(states[6].bands).toBe(states[0].bands);
+  expect(states).toEqual([false, false, true, true, false, true, false]);
 });

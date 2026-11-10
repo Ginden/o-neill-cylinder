@@ -2,6 +2,96 @@ import {openIsolatedPage} from './isolated';
 import {expect,test} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 
+test('analytic crowns and houses return the nearest surface, outward normal and material',async({page})=>{
+  const source=(await Promise.all(['common','landscape'].map(file=>readFile(`src/render/shaders/${file}.glsl`,'utf8')))).join('\n');
+  const cases:{point:number[];direction:number[];size:number[];normal:number[];distance:number;kind:number}[]=[];
+  // Construct rays from known surface points, independently of the quadratic
+  // and slab implementations. Oblique rays catch wrong roots and roof normals.
+  for(const unit of [[1,0,0],[0,-1,0],[0,0,1],[0.6,0.8,0],[-0.48,0.64,0.6]]) {
+    const radii=[0.003,0.011,0.005],normal=unit.map((v,i)=>v/radii[i]);
+    const length=Math.hypot(...normal);normal.forEach((_,i)=>normal[i]/=length);
+    const direction=normal.map(v=>-v);
+    cases.push({point:unit.map((v,i)=>v*radii[i]-direction[i]*0.02),direction,size:[...radii,-1],normal,distance:0.02,kind:1});
+  }
+  cases.push({point:[0,0,0],direction:[1,0,0],size:[0.003,0.011,0.005,-1],normal:[-1,0,0],distance:0,kind:1},
+    {point:[0.004,0,0],direction:[0,1,0],size:[0.003,0.011,0.005,-1],normal:[0,0,0],distance:1e20,kind:1},
+    {point:[0.003,-0.02,0],direction:[0,1,0],size:[0.003,0.011,0.005,-1],normal:[1,0,0],distance:0.02,kind:1});
+  const size=[0.004,0.006,0.007,0.75];
+  for(const [point,normal,kind] of [
+    [[0.004,0,0],[1,0,0],2], [[0,0,0.007],[0,0,1],2],
+    [[-0.004,0,0],[-1,0,0],2], [[0,-0.008,0],[0,-1,0],3],
+    [[0.002,0.0075,0],[0.6,0.8,0],3], [[-0.002,0.0075,0],[-0.6,0.8,0],3]
+  ] as [number[],number[],number][]) {
+    const direction=normal.map(v=>-v);
+    cases.push({point:point.map((v,i)=>v-direction[i]*0.02),direction,size,normal,distance:0.02,kind});
+  }
+  cases.push({point:[0.005,0,0],direction:[0,1,0],size,normal:[0,0,0],distance:1e20,kind:0},
+    {point:[0,-0.007,0],direction:[0,1,0],size,normal:[0,-1,0],distance:0,kind:3});
+  await openIsolatedPage(page);
+  const result=await page.evaluate(async({source,cases})=>{
+    const module='/node_modules/three/build/three.module.js',THREE=await import(module);
+    const renderer=new THREE.WebGLRenderer(),count=cases.length;
+    const vectors=(key:'point'|'direction'|'normal')=>cases.map(c=>new THREE.Vector3(...c[key]));
+    const material=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
+      vertexShader:'void main(){gl_Position=vec4(position.xy,0,1);}',
+      uniforms:{uOrigins:{value:vectors('point')},uDirections:{value:vectors('direction')},uNormals:{value:vectors('normal')},uSizes:{value:cases.map(c=>new THREE.Vector4(...c.size))}},
+      fragmentShader:source+`
+        uniform vec3 uOrigins[${count}],uDirections[${count}],uNormals[${count}];
+        uniform vec4 uSizes[${count}];out vec4 outColor;
+        void main(){
+          int i=int(gl_FragCoord.x);vec3 normal;float kind=1.0,t;
+          if(uSizes[i].w<0.0)t=ellipsoidHit(uOrigins[i],uDirections[i],uSizes[i].xyz,normal);
+          else t=houseHit(uOrigins[i],uDirections[i],uSizes[i].xyz,uSizes[i].w,normal,kind);
+          outColor=vec4(dot(normal,uNormals[i]),t,kind,1);
+        }`});
+    const target=new THREE.WebGLRenderTarget(count,1,{type:THREE.FloatType,depthBuffer:false});
+    const plane=new THREE.PlaneGeometry(2,2),scene=new THREE.Scene();scene.add(new THREE.Mesh(plane,material));
+    renderer.setRenderTarget(target);renderer.render(scene,new THREE.Camera());
+    const pixels=new Float32Array(count*4);renderer.readRenderTargetPixels(target,0,0,count,1,pixels);
+    const error=renderer.getContext().getError();
+    material.dispose();plane.dispose();target.dispose();renderer.dispose();
+    return {pixels:Array.from(pixels),error};
+  },{source,cases});
+  expect(result.error).toBe(0);
+  for(const [i,c] of cases.entries()) {
+    if(c.distance>1e19) {expect(result.pixels[i*4+1],`miss ${i}`).toBeGreaterThan(1e19);continue;}
+    expect(result.pixels[i*4+1],`distance ${i}`).toBeCloseTo(c.distance,6);
+    expect(result.pixels[i*4],`normal ${i}`).toBeGreaterThan(0.9999);
+    expect(result.pixels[i*4+2],`material ${i}`).toBe(c.kind);
+  }
+});
+
+test('cylindrical grid crossings ignore unreachable angular planes on outward rays',async({page})=>{
+  const source=(await Promise.all(['common','landscape'].map(file=>readFile(`src/render/shaders/${file}.glsl`,'utf8')))).join('\n');
+  await openIsolatedPage(page);
+  const result=await page.evaluate(async(source)=>{
+    const module='/node_modules/three/build/three.module.js',THREE=await import(module);
+    const renderer=new THREE.WebGLRenderer();
+    const material=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
+      vertexShader:'void main(){gl_Position=vec4(position.xy,0,1);}',uniforms:{uRadius:{value:4}},
+      fragmentShader:source+`
+        out vec4 outColor;
+        void main(){
+          float angle=PI*0.5+0.001;vec3 radial=normalize(vec3(cos(angle),sin(angle),0)),tangent=vec3(-radial.y,radial.x,0);
+          int i=int(gl_FragCoord.x);
+          vec3 d=i==0 ? normalize(radial+tangent*0.0001) : i==1 ? normalize(radial*0.1+tangent*0.00001+vec3(0,0,1)) : i==2 ? tangent : vec3(0,0,1);
+          outColor=vec4(nextObjectCell(radial*4.0+vec3(0,0,0.004),d,vec2(0.004),0.008),0,0,1);
+        }`});
+    const target=new THREE.WebGLRenderTarget(4,1,{type:THREE.FloatType,depthBuffer:false});
+    const plane=new THREE.PlaneGeometry(2,2),scene=new THREE.Scene();scene.add(new THREE.Mesh(plane,material));
+    renderer.setRenderTarget(target);renderer.render(scene,new THREE.Camera());
+    const pixels=new Float32Array(16);renderer.readRenderTargetPixels(target,0,0,4,1,pixels);
+    const error=renderer.getContext().getError();
+    material.dispose();plane.dispose();target.dispose();renderer.dispose();
+    return {distances:[pixels[0],pixels[4],pixels[8],pixels[12]],error};
+  },source);
+  expect(result.error).toBe(0);
+  expect(result.distances[0]).toBeGreaterThan(1e19);
+  expect(result.distances[1]).toBeCloseTo(0.004*Math.sqrt(1.01),6);
+  expect(result.distances[2]).toBeCloseTo(0.004,4);
+  expect(result.distances[3]).toBeCloseTo(0.004,6);
+});
+
 test('intersects exposed land-sector terrace faces with their angular normals',async({page})=>{
   const source=(await Promise.all(['common','landscape','surface','geometry'].map(file=>readFile(`src/render/shaders/${file}.glsl`,'utf8')))).join('\n');
   await page.goto('about:blank');
@@ -25,10 +115,11 @@ test('intersects exposed land-sector terrace faces with their angular normals',a
         vec3 normal=vec3(-sin(edge),cos(edge),0);
         float angle=edge+0.03,radius=3.84+gl_FragCoord.x/16.0*0.12;
         vec3 p=vec3(radius*cos(angle),radius*sin(angle),0);
-        float expected=dot(p,normal),distance=traceInterior(p,-normal);
-        vec3 hit=p-normal*distance;
+        vec4 record;vec2 id;
+        float expected=dot(p,normal),distance=traceInterior(p,-normal,false,record,id);
+        vec3 hit=p-normal*distance;float residual;
         outColor=vec4(dot(interiorNormal(hit),normal)*0.5+0.5,
-          abs(distance-expected)*100.0,abs(surfaceDistance(hit))*100.0,1);
+          abs(distance-expected)*100.0,abs(baseDistance(hit,residual))*100.0,1);
       }`));
     gl.linkProgram(program);
     if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program)!);
@@ -86,7 +177,7 @@ test('marches terrain, trees and houses without skipping geometry',async({page})
   const result=await page.evaluate(async()=>{
     const threeModule='/node_modules/three/build/three.module.js',rendererModule='/src/render/renderer.ts',settingsModule='/src/settings.ts';
     const THREE=await import(threeModule),{HabitatRenderer}=await import(rendererModule),{defaults}=await import(settingsModule);
-    const source=(await Promise.all(['common','landscape','surface','geometry'].map(name=>fetch(`/src/render/shaders/${name}.glsl`).then(response=>response.text())))).join('\n');
+    const source=(await Promise.all(['/src/render/shaders/common.glsl','/src/render/shaders/landscape.glsl','/tests/browser/reference-objects.glsl','/src/render/shaders/surface.glsl','/src/render/shaders/geometry.glsl'].map(path=>fetch(path).then(response=>response.text())))).join('\n');
     const canvas=document.createElement('canvas');canvas.style.cssText='width:32px;height:32px';document.body.append(canvas);
     // Constructing the renderer bakes the terrain and land-cover atlases.
     const habitat=new HabitatRenderer(canvas,{...defaults,quality:'fast',clouds:false,paused:true});
@@ -103,7 +194,7 @@ test('marches terrain, trees and houses without skipping geometry',async({page})
           float above,base=baseDistance(p,above);
           if (above < -0.003 || above > CANOPY_TOP+0.01) return base;
           vec2 g=groundCoordinates(p),id;float roof,radius=length(p.xy);
-          float tree=treeDistance(g,uRadius-radius,radius/uRadius,id);
+          vec2 treeId;float tree=treeDistance(g,uRadius-radius,radius/uRadius,treeId);
           float house=houseDistance(g,uRadius-radius,radius/uRadius,roof,id);
           return min(base,min(tree,house));
         }
@@ -123,32 +214,34 @@ test('marches terrain, trees and houses without skipping geometry',async({page})
           float elevation=mix(-0.35,0.15,random(state)),azimuth=random(state)*2.0*PI;
           vec3 d=normalize(up*sin(elevation)+(vec3(up.y,-up.x,0.0)*cos(azimuth)+vec3(0,0,1)*sin(azimuth))*cos(elevation));
           if (referenceDistance(p)<0.0) {outColor=vec4(-1.0);return;}
-          float traced=traceInterior(p,d),brute=1e3;
+          vec4 record;vec2 id;float traced=traceInterior(p,d,false,record,id),brute=1e3;
           for(int i=0;i<1500;i++){
             float t=float(i)*0.0005;
             if(t>min(traced+0.002,0.75)) break;
             if(referenceDistance(p+d*t)<0.0){brute=t;break;}
           }
-          outColor=vec4(traced,brute,0.0,1.0);
+          outColor=vec4(traced,brute,abs(referenceDistance(p+d*traced)),1.0);
         }`});
     const target=new THREE.WebGLRenderTarget(size,size,{type:THREE.FloatType,depthBuffer:false});
     const plane=new THREE.PlaneGeometry(2,2),scene=new THREE.Scene();scene.add(new THREE.Mesh(plane,material));
     habitat.renderer.setRenderTarget(target);habitat.renderer.render(scene,new THREE.Camera());
     const data=new Float32Array(size*size*4);habitat.renderer.readRenderTargetPixels(target,0,0,size,size,data);
-    let rays=0,missed=0;
+    let rays=0,missed=0,falseHits=0;
     for(let i=0;i<size*size;i++) {
       if(data[i*4]<0) continue;
       rays++;
       // A brute-force hit more than 1 m before the marched one is skipped geometry.
       if(data[i*4+1]<data[i*4]-0.001) missed++;
+      if(data[i*4]<0.75 && data[i*4+2]>0.0002) falseHits++;
     }
     const error=habitat.renderer.getContext().getError();
     material.dispose();plane.dispose();target.dispose();habitat.dispose();canvas.remove();
-    return {rays,missed,error};
+    return {rays,missed,falseHits,error};
   });
   expect(result.error).toBe(0);
   expect(result.rays).toBeGreaterThan(600);
   expect(result.missed).toBe(0);
+  expect(result.falseHits).toBe(0);
 });
 
 test('does not cull crowns when small-cylinder occupancy texels are narrower than the trees',async({page})=>{
@@ -156,7 +249,7 @@ test('does not cull crowns when small-cylinder occupancy texels are narrower tha
   const result=await page.evaluate(async()=>{
     const threeModule='/node_modules/three/build/three.module.js',rendererModule='/src/render/renderer.ts',settingsModule='/src/settings.ts';
     const THREE=await import(threeModule),{HabitatRenderer}=await import(rendererModule),{defaults}=await import(settingsModule);
-    const source=(await Promise.all(['common','landscape','surface','geometry'].map(name=>fetch(`/src/render/shaders/${name}.glsl`).then(r=>r.text())))).join('\n');
+    const source=(await Promise.all(['/src/render/shaders/common.glsl','/src/render/shaders/landscape.glsl','/tests/browser/reference-objects.glsl','/src/render/shaders/surface.glsl','/src/render/shaders/geometry.glsl'].map(path=>fetch(path).then(r=>r.text())))).join('\n');
     const habitat=new HabitatRenderer(document.createElement('canvas'),{...defaults,radius:0.5,length:2,terrainHeight:0,quality:'balanced',clouds:false,paused:true});
     habitat.preview.prepare(habitat.renderer);
     const size=32,material=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
@@ -170,9 +263,14 @@ test('does not cull crowns when small-cylinder occupancy texels are narrower tha
           vec3 p=vec3((uRadius-0.01545586)*vec2(cos(angle),sin(angle)),g.y);
           float radius=length(p.xy),roof,kind;vec2 id;
           g=groundCoordinates(p);
-          float tree=treeDistance(g,uRadius-radius,radius/uRadius,id);
+          vec2 treeId;float tree=treeDistance(g,uRadius-radius,radius/uRadius,treeId);
           float house=houseDistance(g,uRadius-radius,radius/uRadius,roof,id);
-          outColor=vec4(min(tree,house),objectDistance(p,uRadius-radius,kind,id),0,1);
+          vec4 record;vec2 hitId;
+          vec4 a,b;hash8(treeId,a,b);vec2 center=(treeId+0.5+(a.xy-0.5)*0.4)*TREE_CELL;
+          float h=mix(0.008,0.024,coverAt(center).g)*(0.72+0.5*a.w),v=h*mix(0.4,0.46,step(0.8,b.x)*step(0.9,coverAt(center).g));
+          vec3 direction=normalize(vec3(p.xy,0))*sign((uRadius-radius)-(h-v));
+          float distance=traceInterior(p,direction,false,record,hitId);
+          outColor=vec4(min(tree,house),record.w>0.5 ? distance : 1.0,0,1);
         }`});
     const target=new THREE.WebGLRenderTarget(size,size,{type:THREE.FloatType,depthBuffer:false});
     const plane=new THREE.PlaneGeometry(2,2),scene=new THREE.Scene();scene.add(new THREE.Mesh(plane,material));
@@ -180,7 +278,7 @@ test('does not cull crowns when small-cylinder occupancy texels are narrower tha
     const pixels=new Float32Array(size*size*4);habitat.renderer.readRenderTargetPixels(target,0,0,size,size,pixels);
     let inside=0,missed=0;
     for(let i=0;i<pixels.length;i+=4) if(pixels[i]<-0.0001) {
-      inside++;if(pixels[i+1]>0.00005) missed++;
+      inside++;if(pixels[i+1]>0.0001) missed++;
     }
     const error=habitat.renderer.getContext().getError();
     material.dispose();plane.dispose();target.dispose();habitat.dispose();

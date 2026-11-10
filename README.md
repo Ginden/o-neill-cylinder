@@ -167,6 +167,10 @@ and surface work if a slow GPU cannot accept both.
 - **Land**: procedural valleys with a river, road, fields, hedgerows,
   woodland and villages. Trees (ellipsoid crowns) and houses (gabled boxes)
   are real geometry: they cast shadows and block light, not just textures.
+  Terrain is marched separately; rays walk occupied 8 m tree cells and 30 m
+  house lots, intersecting crowns and roof planes in each object's upright
+  3D frame. Hits carry their material, identity and analytic normal into
+  transport and the denoiser's guides.
   Terrain height and land cover are baked into GPU atlases of up to 4096².
 - **Materials** are diffuse spectra defined at 440, 550 and 680 nm (assumed,
   not measured). The river is a rough dielectric mirror over dark water.
@@ -345,6 +349,17 @@ profile, the axis is at about 798 hPa.
 
 **Validated:**
 
+- Analytic crowns and houses are checked against known surface points,
+  outward normals and an independent distance-field reference, including
+  grazing rays, small-cylinder occupancy and the observer clearing. The old
+  combined marcher could exhaust its budget near the horizon and shade its
+  stopping point as a surface. Increasing that reference budget removes the
+  largest before/after differences. At 1280 × 720, 64 exact samples per
+  variant, a longer, finer reference agrees with the new Valley estimator
+  within 2.59 combined standard errors in every one of 32 blocks. Ground's
+  image mean differs by 0.0014%, but five blocks still differ significantly,
+  by up to 1.24%; its local comparison remains unresolved. No clouds or
+  surface light cache are used in these comparisons.
 - Ratio and delta tracking reproduce Beer–Lambert transmittance, per
   wavelength (browser tests).
 - Rough water conserves energy and is reciprocal (browser test).
@@ -405,7 +420,9 @@ non-spherical aerosols, measured surface reflectance (BRDFs), glass thickness,
 stars, rain or ice.
 
 **Numerical limits:** cloud-free paths stop after 64 events and cloud paths
-after 1024; the cloud cache approximates high-order scattering in cloud and
+after 1024. Geometry walks have conservative budgets of 320 terrain steps
+and 4096 object steps; very long grazing rays can stop before an actual
+surface. The cloud cache approximates high-order scattering in cloud and
 the surface light cache light bounced twice or more; sunlight that reaches a
 scattering point only after two pane reflections or two mirrors is omitted
 (paths would find it only as rare, extremely bright pixels; the Sun's images

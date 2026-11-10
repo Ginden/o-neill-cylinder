@@ -166,7 +166,7 @@ try {
       return out;
     }
     function configure({ set = {}, uniforms = {}, view = 'valley', weather = null } = {}) {
-      Object.assign(settings, defaults, { paused: true }, set);
+      Object.assign(settings, defaults, { paused: true, view }, set);
       habitat.apply({ ...settings });
       nav.setView(view);
       if (weather) habitat.setWeather(prepareWeather(weather,settings,habitat.transportOptics));
@@ -214,11 +214,13 @@ try {
         while (habitat.samples < 2) { habitat.render(); await timerTick(); }
         habitat.camera.position.x += 1e-4;
         queries = []; habitat.work.externalTiming = true;
-        let pathStart = null;
+        let pathStart = null, moved = false;
         const begin = performance.now();
-        while (!(habitat.mode === 'path' && habitat.samples >= 1) && performance.now() - begin < 30000) {
+        while (performance.now() - begin < 30000) {
           habitat.render(); observeTimings();
-          if (habitat.mode === 'path' && pathStart === null) pathStart = performance.now();
+          moved ||= habitat.mode === 'preview';
+          if (moved && habitat.mode === 'path' && pathStart === null) pathStart = performance.now();
+          if (moved && habitat.mode === 'path' && habitat.samples >= 1) break;
           await timerTick();
         }
         const firstMs = performance.now() - pathStart, list = queries;
@@ -293,10 +295,10 @@ try {
         return source.replace(signature, `${signature.replace(/\{$/, '')}{${body}}\n${signature.replace(/(\w+)\(/, '$1Unused(')}`);
       };
       const variants = {
-        'no trees or houses (objectDistance stubbed)': stub(base, 'float objectDistance(vec3 p, float above, out float kind, out vec2 id) {', 'kind=0.0;id=vec2(0.0);return 1e3;'),
+        'no trees or houses (traceObjects stubbed)': stub(base, 'float traceObjects(vec3 p,vec3 d,float limit,bool shadow,out vec4 normalKind,out vec2 id) {', 'normalKind=vec4(0.0);id=vec2(0.0);return limit;'),
         'no diagnostic layer (diagnosticColor stubbed)': stub(base, 'vec3 diagnosticColor(vec3 ray) {', 'return vec3(0.0);'),
         'no pane-route search (paneRoutes stubbed)': stub(base, 'float paneRoutes(vec3 p,vec3 sun,bool draw,out PaneRoute route) {', 'route=PaneRoute(vec3(0.0),0.0,0.0,0.0,0);return 0.0;'),
-        'terrain-only hit normals (objects left out of landNormal)': base.replace('if (kind > 0.5) d = min(d, objectDistance(p + e * k, above, objectKind, id));', '')
+        'radial terrain normals (terrainNormal stubbed)': stub(base, 'vec3 terrainNormal(vec3 p) {', 'return -normalize(vec3(p.xy,0.0));')
       };
       const r = habitat.renderer;
       for (const [label, source] of Object.entries(variants)) {

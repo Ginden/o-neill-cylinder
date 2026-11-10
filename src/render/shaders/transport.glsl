@@ -371,7 +371,9 @@ vec4 directLight(vec3 p,vec3 normal,vec3 outgoing,int species,vec4 albedo,bool w
   for (int k=0;k<legs;k++) {
     transmission*=shadowTransmission(from,along,leg);
     if (maxComponent(transmission)<=0.0) return vec4(0.0);
-    float distance=traceInterior(from,along);
+    vec4 shadowGeometry;vec2 shadowId;
+    float distance=traceInterior(from,along,true,shadowGeometry,shadowId);
+    if (shadowGeometry.w>0.5) return vec4(0.0);
     opening=from+along*distance;
     if (!windowOpening(opening) || abs(length(opening.xy)-uRadius)>0.001) return vec4(0.0);
     if (k+1<legs) {
@@ -395,6 +397,7 @@ vec4 directLight(vec3 p,vec3 normal,vec3 outgoing,int species,vec4 albedo,bool w
 // steps across draws (an uncapped reference keeps it in textures).
 struct PathState {
   vec3 p,direction,lastVertex;
+  vec4 pendingGeometry;vec2 pendingId;
   // beta: throughput over the hero's sampling density. ru: each wavelength's
   // path density relative to the hero's. rl: the same for reaching the next
   // vertex by next-event estimation (set at each scattering vertex).
@@ -414,6 +417,7 @@ PathState startPath(vec3 p,vec3 direction) {
   PathState s;
   s.p=p;s.direction=direction;s.lastVertex=p;
   s.beta=vec4(1.0);s.ru=vec4(1.0);s.rl=vec4(1.0);s.radiance=vec4(0.0);s.scattered=vec4(0.0);
+  s.pendingGeometry=vec4(0.0);s.pendingId=vec2(0.0);
   s.lastPdf=0.0;s.pending=-1.0;s.paneRatio=0.0;s.paneWeight=0.0;
   s.haze=false;s.neeReachable=true;s.inside=true;s.cloudPath=false;
   // Every camera ray estimates single scattering by air with one forced
@@ -496,7 +500,9 @@ void advancePath(inout PathState s,int limit,int maxEvents,int dropletLimit,bool
       s.p=hit+normal*(s.inside ? -EPS*4.0 : EPS*4.0);continue;
     }
     landObjects=pathLandObjects && s.order<2;
-    float distance=s.pending>=0.0 ? s.pending : traceInterior(s.p,s.direction);
+    vec4 geometry=s.pendingGeometry;vec2 objectId=s.pendingId;
+    float distance=s.pending;
+    if (distance<0.0) distance=traceInterior(s.p,s.direction,false,geometry,objectId);
     s.pending=-1.0;
     vec3 point;int species;
     // Each iteration makes at most one next-event connection after choosing its
@@ -509,7 +515,7 @@ void advancePath(inout PathState s,int limit,int maxEvents,int dropletLimit,bool
       // The collision is sampled ∝ majorant transmittance on the segment; ratio
       // tracking estimates the real transmittance. The next iteration repeats
       // this segment with the analog collision or surface hit.
-      s.forced=false;s.pending=distance;roulette=false;
+      s.forced=false;s.pending=distance;s.pendingGeometry=geometry;s.pendingId=objectId;roulette=false;
       float survival=exp(-uAirMajorant*distance);
       float t=-log(max(1e-12,1.0-randomValue()*(1.0-survival)))/uAirMajorant;
       vec3 q=s.p+s.direction*t;
@@ -555,9 +561,9 @@ void advancePath(inout PathState s,int limit,int maxEvents,int dropletLimit,bool
       vec3 hit=s.p+s.direction*distance;
       bool cap=abs(hit.z)>=uLength*0.5-0.001;
       bool pane=!cap && windowAt(atan(hit.y,hit.x)) && abs(length(hit.xy)-uRadius)<0.001;
-      vec2 id;
-      float kind=cap || pane ? 0.0 : landKind(hit,id);
-      vec3 normal=cap ? vec3(0,0,-sign(hit.z)) : pane ? -normalize(vec3(hit.xy,0)) : landNormal(hit,kind);
+      vec2 id=objectId;
+      float kind=cap || pane ? 0.0 : geometry.w;
+      vec3 normal=kind>0.5 ? geometry.xyz : interiorNormal(hit);
       if (windowOpening(hit) && abs(length(hit.xy)-uRadius)<0.001) {
         // Beyond the panes, space is black except along routes to the Sun, which
         // next-event estimation already samples. Reflections are chosen more often

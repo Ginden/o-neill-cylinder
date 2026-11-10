@@ -44,11 +44,11 @@ void main() {
     vec2 ndc=(gl_FragCoord.xy+offset)/uResolution*2.0-1.0;
     vec4 view=uInverseProjection*vec4(ndc,1.0,1.0);
     vec3 ray=normalize((uCameraMatrix*vec4(normalize(view.xyz/view.w),0.0)).xyz);
-    vec3 hit=uCameraPosition+ray*traceInterior(uCameraPosition,ray);
-    vec2 id;
-    float land=landKind(hit,id);
+    vec4 geometry;vec2 id;
+    vec3 hit=uCameraPosition+ray*traceInterior(uCameraPosition,ray,false,geometry,id);
+    float land=geometry.w;
     float hitKind=guideKind(hit,land);
-    vec3 hitNormal=interiorNormal(hit);
+    vec3 hitNormal=land>0.5 ? geometry.xyz : interiorNormal(hit);
     if (i==0) {
       kind=hitKind;normal=hitNormal;depth=length(hit-uCameraPosition);
       outMedium=vec4(cloudDepth(ray,depth),0,0,1);

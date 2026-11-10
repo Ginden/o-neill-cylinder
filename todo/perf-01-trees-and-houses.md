@@ -89,3 +89,58 @@ Smaller, independent parts:
 - `occupancyClearance` assumes the atlas texel sizes; a DDA that trusts the
   mips must keep its margins (`landscape.glsl:195-205`).
 - Keep the single call site per large function (`AGENTS.md`).
+
+## Implementation status (2026-11-10)
+
+**In progress, not complete.** Terrain now marches separately. A cylindrical
+DDA walks occupied tree cells and house lots, intersects crowns and seven
+house planes in local 3D frames, and returns normal/kind/id. Forced-air
+continuations preserve the record; guides consume the same result. Shadow
+queries stop at any obstruction. Occupancy mips and the camera-only clearing
+skip empty intervals; candidate bounds avoid unnecessary procedural work.
+
+The geometry regressions exposed two DDA errors during development: global
+trig length error displaced crowns on SwiftShader, and angular planes behind
+outward rays were treated as zero-distance crossings. Normalized object frames
+and crossings computed relative to the current angle fix these. Tests cover
+primitive distances/normals/materials, unreachable angular planes, missed and
+false geometry, small-cylinder crowns and clearing/cache behavior.
+`npm run check` passes (54 unit tests). All 45 distinct browser tests pass:
+44 passed in the full run, and its outdated fixed-band assertion was replaced
+by the cloud-activation contract and passed in the three-test robustness rerun.
+Adaptive partitions already have separate scheduler tests.
+
+Cold GPU compile is 10.5 s for the tracer (previously 18.3 s), 2.66 s for
+guides (6.4 s), and 14.24 s for all programs serially (26.5 s). Parallel
+submission finishes in 10.50 s; removing objects compiles in 6.40 s and
+removing diagnostics in 8.90 s. Runtime has **not** reached the expected
+35–45 ms: the final profiler measures 77.7–80.2 ms camera time in Valley,
+84.5 ms in actual Ground view, and 23.5 ms without objects. Exact Valley
+paths cost 40.5 ms. Humid camera/cache costs are 47/216 ms in Valley and
+56/214 ms in Ground. The profiler now applies the requested view to settings
+as well as navigation (so Ground uses its clearing), and waits for an actual
+preview transition before timing the first sample.
+
+At 1280 × 720, no cloud mass and `uSurfaceCache=false`, the original 320-step
+reference differs systematically: 128-sample image means change by −0.17%
+in Valley and −1.39% at the Ground camera position with clearing disabled.
+The old marcher was shading budget-exhausted points as terrain/houses. In
+one 160 × 180 Ground horizon block, it reports 487 house pixels; increasing
+only its march budget gives five, matching the new tracer's five. Its tree
+coverage moves from 5,472 to 9,004 pixels, versus 8,992 analytically.
+
+A more resolved reference uses 4,096 march steps, a 5 mm object stopping
+threshold, a 2.5 mm minimum step and a 5 cm object-normal stencil. At 64
+exact samples per variant (real Ground clearing enabled), Valley's largest
+block difference is 2.59 combined standard errors; mean Y is
+0.01936989 versus 0.01936514, and mean per-sample block variance is
+1.6670e−8 versus 1.6476e−8. Ground's mean is 0.01555176 versus 0.01555198
+and variance 1.1859e−8 versus 1.1778e−8, but five blocks still differ by
+4.7–10 standard errors (up to 1.24%). **Resolve those local differences and
+improve runtime before closing this task.** With objects disabled, both image
+means match bit-for-bit in the 32-sample control.
+
+Artifacts: `/tmp/objects01-{full-browser,robustness,compare,noobj,resolved,final-perf,final-compile,final-extra}.json`.
+`.local/objects-resolved01.mjs` reproduces the resolved comparison using the
+saved pre-change shaders in `/tmp/before-objects01`; `.local/objects-gbuffer01.mjs`
+and `.local/objects-reference01.mjs` reproduce the horizon diagnosis.

@@ -29,7 +29,7 @@ test('the observer clearing removes whole trees and houses while preserving dist
           vec2 cell=floor(g/spacing);vec4 a,b;hash8(cell+(tree ? 0.0 : 61.0),a,b);
           vec2 center=tree ? (cell+0.5+(a.xy-0.5)*0.4)*TREE_CELL : (cell+0.5)*HOUSE_CELL+(a.xy-0.5)*0.006;
           float height=0.024*(0.72+0.5*a.w);
-          float elevation=0.1+(tree ? height*0.6 : 0.002),scale=1.0-elevation/uRadius;
+          float elevation=0.1+(tree ? height*0.6 : 0.002);
           vec4 distances=vec4(0.0);
           for(int mode=0;mode<uCases;mode++) {
             uObjectClearing=vec3(center,mode==0 ? 0.0 : 0.05);
@@ -38,9 +38,10 @@ test('the observer clearing removes whole trees and houses while preserving dist
             if(mode==2) uObjectClearing.y+=0.1;
             // The anchor is outside 50 m, but the object's footprint overlaps.
             if(mode==3) uObjectClearing.y-=0.051;
-            vec2 id;float roof;
-            distances[mode]=tree ? treeDistance(center,elevation,scale,id) : houseDistance(center,elevation,scale,roof,id);
-            if(mode==3 && tree) distances[mode]=all(equal(id,cell)) ? -1.0 : 1.0;
+            float angle=center.x/uRadius+PI*0.5;
+            vec3 radial=vec3(cos(angle),sin(angle),0),p=radial*(uRadius-elevation)+vec3(0,0,center.y);
+            vec4 hit;
+            distances[mode]=objectCandidate(p,-radial,cell,tree,1e20,hit)<1e19 ? -1.0 : 1.0;
           }
           outColor=distances;
         }`});
@@ -88,8 +89,10 @@ test('ground-view clearing follows the camera and is disabled in free flight',as
         void main(){
           vec2 cell=vec2(floor(PI*uRadius/TREE_CELL),-1000);vec4 a,b;hash8(cell,a,b);
           vec2 center=(cell+0.5+(a.xy-0.5)*0.4)*TREE_CELL,id;
-          float elevation=0.1+0.024*(0.72+0.5*a.w)*0.6;
-          outColor=vec4(center,treeDistance(center,elevation,1.0-elevation/uRadius,id),1);
+          float elevation=0.1+0.024*(0.72+0.5*a.w)*0.6,angle=center.x/uRadius+PI*0.5;
+          vec3 radial=vec3(cos(angle),sin(angle),0),p=radial*(uRadius-elevation)+vec3(0,0,center.y);
+          vec4 hit;float distance=objectCandidate(p,-radial,cell,true,1e20,hit);
+          outColor=vec4(center,distance<1e19 ? -1.0 : 1.0,1);
         }`});
     const plane=new THREE.PlaneGeometry(2,2),scene=new THREE.Scene();scene.add(new THREE.Mesh(plane,material));
     const read=()=>{

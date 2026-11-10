@@ -115,9 +115,23 @@ proposed fix and how to check it.
   `/tmp/group-busy04.json` and `/tmp/benchmark-pipeline04-ui.json`;
   `.local/group-busy04.mjs` reproduces whole-submission timing.
 
-All other tasks remain open. Current GPU baselines still show the cloudy
-cache taking about 235 ms per camera sample and clear-scene GPU utilization
-of 85%; these are not fixed by the completed work.
+- **perf-01 in progress, not complete:** objects use analytic local-frame
+  intersections and a cylindrical DDA; terrain alone is marched. Hit records
+  propagate through transport, forced-air continuations and guides. All 54
+  unit and 45 browser tests pass. Cold tracer compile falls from 18.3 to
+  10.5 s, guides from 6.4 to 2.66 s, but runtime remains 78–85 ms rather than
+  the expected 35–45 ms. The before/after comparison found legacy phantom
+  horizon surfaces caused by the old 320-step union march. With a longer,
+  finer reference, every Valley block is within 2.59 combined standard errors;
+  Ground's image mean matches to 0.0014%, but five blocks differ by up to
+  1.24%. Runtime and those local differences remain unresolved. Full evidence
+  and reproduction files are in [perf-01](perf-01-trees-and-houses.md#implementation-status-2026-11-10).
+
+Tasks **perf-01, perf-02, perf-03, perf-04 and perf-10** remain open. The
+latest geometry run measures clear GPU busy fractions of 0.76–0.90 and
+humid 0.83–0.84, below perf-04's gate; timing/latency comparisons still need
+to be resolved there. Cache scheduling, asynchronous compilation and
+convergence-based idling are still outstanding.
 
 ## How the numbers were measured
 
