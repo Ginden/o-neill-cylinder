@@ -167,3 +167,29 @@ is claimed.** `.local/cache02-reference.mjs` preserves this experiment.
 Still required: repeatable warm-up speed measurements, a refresh policy that
 handles actual convergence and cache noise rather than a fixed warm-up counter,
 plus temporal-error and exact-path validation of that policy. Keep this task open.
+
+
+## Additional static-cache trials (2026-11-10)
+
+Neither of these experiments is retained. Both start with bit-identical
+fields after 192 iterations, then compare 128 camera samples at 1280 × 720,
+with the surface atlas disabled and frozen humid weather (668,286,823 kg of
+condensate). Sixteen-sample batch means account for temporal correlation.
+
+- Reducing refreshes eightfold while increasing the update blend from 1/32
+  to 1/4 shifts mean Y from 0.02846395 to 0.02916587 (+2.47%) and raises
+  per-pixel variance **29.62×**. The largest block difference is 4.91 combined
+  batch standard errors. Matching the nominal relaxation per camera path
+  does not preserve measured image quality.
+- Keeping the refresh budget but shortening warm cache paths from 64 to 16
+  droplet scatterings shifts mean Y to 0.03356348 (+17.9%). Variance falls
+  to 0.308×, but the largest block difference is 7.69 combined batch SE.
+  It fails the mean comparison.
+
+A running-mean trial also failed (−4.14% mean Y; 9.38 maximum block SE), but
+changed the initial fill as well and is not a controlled identical-field
+comparison. No wall-time gain is claimed from these image-readback probes.
+
+Artifacts: `/tmp/cache02-{matched-relaxation,shorter-paths}-humid.json` and
+`/tmp/cache02-static-mean-humid.json`; corresponding reproduction scripts
+remain in `.local/`. This task is still open.
