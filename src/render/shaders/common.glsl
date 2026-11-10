@@ -25,7 +25,14 @@ uniform float uTerrainHeight;
 uniform sampler2D uTerrain;
 // Half-resolution, half-precision terrain: cheap to filter, used to stand objects.
 uniform sampler2D uAnchorTerrain;
+#ifdef BAKED_TERRAIN
+const bool uCachedTerrain=true;
+// A runtime stencil loop prevents speculative terrain normals on object hits.
+uniform int uNormalSamples;
+#else
 uniform bool uCachedTerrain;
+const int uNormalSamples=4;
+#endif
 uniform sampler2D uLandCover;
 uniform bool uLandUse;
 // Ground observer's clearing: wall arc length, axial z, radius (km; 0 disables).

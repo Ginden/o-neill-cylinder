@@ -12,7 +12,7 @@ import diagnostic from './shaders/diagnostic.glsl?raw';
 
 // Later blocks use earlier definitions. Keep the dependency order shared by
 // every consumer; the transport graph still has one pathRadiance call site.
-const surfaces=common+landscape+surface+geometry;
+const surfaces='#define BAKED_TERRAIN\n'+common+landscape+surface+geometry;
 const spectral=surfaces+spectrum+coefficients;
 export const tracerShader=spectral+cache+transport+atmosphere;
 export const guideShader=surfaces+guides;

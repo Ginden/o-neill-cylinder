@@ -261,3 +261,12 @@ of perf-03.
 - **Surface cache cost.** Camera samples cost 83.7 ms with the atlas and
   46.7 ms without (exact paths), 1.8× rather than the README's 1.5×. Most of
   it is the two extra traces through trees and houses, which perf-01 shrinks.
+
+
+Baked-terrain specialization retains runtime normal stencils to avoid
+speculative normal work. Exact images agree within 0.018 combined block SE,
+with 6–7% lower camera GPU time. All 57 browser tests pass. The tracked cold
+startup probe waits for completed GPU previews with unchanged production
+shaders and an empty private NVIDIA cache: first preview 1.73 s, first sample
+9.06 s, maximum drag latency 2.20 s. Separate transport-pass programs worsened
+the cold pause to 9.47 s and were rejected. Perf-01 and perf-03 remain open.

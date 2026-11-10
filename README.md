@@ -22,9 +22,9 @@ npm run dev        # then open http://127.0.0.1:5173/
 ```
 
 With a cold driver cache on an RTX 5070, the navigation preview appears in
-about 1.6 s and the first traced image in about 11 s. Programs compile
+about 1.7 s and the first traced image in about 9 s. Programs compile
 asynchronously where supported, with progress shown in the view. A remaining
-driver stall can still freeze the preview for about 3 s during a cold compile.
+driver stall can still freeze the preview for about 2.2 s during a cold compile.
 Devices without parallel compilation retain first-use compilation; software
 rendering works but is slow.
 
@@ -90,7 +90,14 @@ keeps rendering.
 | `npm run preview` | Serve the production build |
 | `node scripts/benchmark.mjs` | Measure samples/s, UI cadence and input-to-preview latency (see below) |
 | `node scripts/profile-gpu.mjs <mode>` | Pass GPU timings, cold compile and atlas checks; run one renderer at a time (same environment as benchmark) |
+| `node scripts/profile-startup.mjs` | Cold NVIDIA/OpenGL startup and pointer-to-completed-preview latency; same GPU environment |
 | `node scripts/benchmark-weather.mjs` | Measure CPU weather steps and cloud-cache coefficient refreshes |
+
+The startup profiler launches Chromium with a private, empty NVIDIA shader
+cache and removes it afterward. It leaves production shader text unchanged,
+drags until compilation completes, and waits for GPU fences for each preview.
+Queued draw counts alone can hide a multi-second stall. Cache isolation is
+specific to NVIDIA/OpenGL; the output includes the actual GPU and context.
 
 The GPU profiler accepts `compile`, `perf`, `cache`, `idle`, `extra` and
 `correct` modes. `cache --legacy-cache` compares the original cache budget;

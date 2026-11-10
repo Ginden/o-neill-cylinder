@@ -146,7 +146,7 @@ export class HabitatRenderer {
         uWindowFraction: { value: settings.windowFraction },
         uWindowTransmission: { value: settings.windowTransmission },
         uTerrainHeight: { value: settings.terrainHeight }, uAerosol: { value: settings.aerosol },
-        uTerrain:{value:null},uAnchorTerrain:{value:null},uCachedTerrain:{value:true},uLandCover:{value:null},uLandUse:{value:true},
+        uTerrain:{value:null},uAnchorTerrain:{value:null},uCachedTerrain:{value:true},uNormalSamples:{value:4},uLandCover:{value:null},uLandUse:{value:true},
         uObjectClearing:{value:new THREE.Vector3()},
         uSolarPower: { value: settings.solarPower },
         uAerosolPhase:{value:this.particles.textures[0]},uCloudPhase:{value:this.particles.textures[1]},
@@ -192,6 +192,10 @@ export class HabitatRenderer {
     if (!prepareCompilation(this.renderer)) return;
     this.previewReady=false;this.supportReady=false;
     const preview=this.preview.compile(this.renderer,this.camera).then(()=>{this.previewReady=true;});
+    await preview;
+    // Let the already scheduled worker frame submit its first preview before
+    // the heavier programs enter the driver's compilation queue.
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
     // Submit small display programs before the long tracer, so they don't
     // start compiling only after its first sample.
     const display=this.display.compile(this.renderer),convergence=this.convergence.compile(this.renderer);

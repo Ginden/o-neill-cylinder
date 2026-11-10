@@ -155,3 +155,36 @@ Artifacts: `/tmp/compile03-{final-compare,final-startup-ui,final-compile,correct
 and continuous pointer dragging, and `.local/compile-registers03.mjs` records
 the route-sharing ablation. `.local/startup03-separate2.mjs` is the rejected
 cross-context probe; it reports both warm-up and cached linking times.
+
+
+## Baked terrain specialization (2026-11-10)
+
+Production programs now specialize to the baked terrain atlas, letting the
+compiler remove the procedural height fallback. Normal stencils retain a
+runtime loop bound: a constant, unrolled stencil speculatively executed on
+object hits and made the camera about 70% slower in the rejected variant.
+Preview compilation finishes and gets a frame before heavy compilation starts.
+
+At 1280 × 720, 64 exact samples per view, no clouds and surface cache off,
+maximum block differences from `983b45d` are 0.0114 combined SE in Valley
+and 0.0176 in Ground. Pixel variance ratios are 0.99998 and 0.99992;
+GPU camera time changes from 68.02 to 63.67 ms and 72.21 to 67.45 ms.
+`npm run check` passes (54 unit tests), as do all 57 browser tests.
+
+The tracked `scripts/profile-startup.mjs` uses an empty private NVIDIA cache
+without modifying shader text. It waits for GPU-completed previews carrying
+the applied state epoch; counting queued draws had hidden the remaining stall.
+The first completed preview takes 1.73 s and the first sample 9.06 s.
+Typical state-to-completed-preview latency is short (P95 49.2 ms), but the
+maximum is still **2.20 s**; the main UI has a 2.15 s gap. The tracer takes
+6.94 s to compile. **This task remains open.**
+
+Separate compile-time camera/cache/surface passes were rejected: the cold
+trial took 41.1 s to its first sample and paused for 9.47 s, without a useful
+camera-runtime gain. A CPU loading preview and a desynchronized context hint
+also failed to preserve real compositor responsiveness and are not retained.
+
+Evidence: `/tmp/normal-loops03-accuracy.json`,
+`/tmp/baked-terrain03-browser.log`, `/tmp/startup-fences03.json`, and
+`/tmp/startup-passes03.json`. `.local/normal-loops03-accuracy.mjs` reproduces
+the exact comparison using saved baseline shaders in `/tmp/before-normal-loops03`.

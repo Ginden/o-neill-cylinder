@@ -77,7 +77,7 @@ vec3 objectAlbedo(vec3 p, float kind, vec2 id) {
 // from their ellipsoid or roof-plane intersection, without distance queries.
 vec3 terrainNormal(vec3 p) {
   vec3 gradient=vec3(0.0);
-  for (int i=0;i<4;i++) {
+  for (int i=0;i<uNormalSamples;i++) {
     vec3 k=i==0 ? vec3(1,-1,-1) : i==1 ? vec3(-1,-1,1) : i==2 ? vec3(-1,1,-1) : vec3(1);
     float above;
     gradient+=k*baseDistance(p+0.002*k,above);
@@ -90,6 +90,16 @@ vec3 terrainNormal(vec3 p) {
 vec3 terrainShadingNormal(vec3 p) {
   vec2 slope;
   vec2 g = groundCoordinates(p);
+#ifdef BAKED_TERRAIN
+  vec2 texel=1.0/vec2(textureSize(uTerrain,0)),uv=atlasCoordinates(p);
+  slope=vec2(0.0);
+  for(int i=0;i<uNormalSamples;i++) {
+    float direction=i%2==0 ? 1.0 : -1.0;
+    vec2 axis=i<2 ? vec2(1,0) : vec2(0,1);
+    slope+=axis*direction*textureLod(uTerrain,uv+axis*texel*direction,0.0).r;
+  }
+  slope/=2.0*texel*vec2(2.0*PI*uRadius,uLength);
+#else
   if (uCachedTerrain) {
     vec2 texel = 1.0 / vec2(textureSize(uTerrain, 0));
     vec2 uv = atlasCoordinates(p);
@@ -102,6 +112,7 @@ vec3 terrainShadingNormal(vec3 p) {
     slope = vec2(groundHeight(g + vec2(e, 0)) - groundHeight(g - vec2(e, 0)),
       groundHeight(g + vec2(0, e)) - groundHeight(g - vec2(0, e))) / (2.0 * e);
   }
+#endif
   // Metre-scale relief: furrows, tussocks and ruts.
   slope += 0.06 * (vec2(noise(g * 600.0), noise(g * 600.0 + 17.0)) - 0.5);
   vec3 up = -normalize(vec3(p.xy, 0.0));

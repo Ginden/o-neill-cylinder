@@ -49,7 +49,7 @@ export class NavigationPreview {
       uniforms:{...uniforms,uTerrain:{value:null},uAnchorTerrain:{value:null},uLandCover:{value:null},
         uAtlasResolution:{value:new THREE.Vector2(1,1)},uBakeCover:{value:false}}});
     this.lightMaterial=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
-      vertexShader:fullscreenVertex,fragmentShader:common+landscape+surface+geometry+light,
+      vertexShader:fullscreenVertex,fragmentShader:'#define BAKED_TERRAIN\n'+common+landscape+surface+geometry+light,
       uniforms:{...uniforms,uPreviewAtlasSize:{value:new THREE.Vector2(this.light.width,this.light.height)}}});
     this.bakeMesh=new THREE.Mesh(fullscreen,this.terrainMaterial);this.bakeScene.add(this.bakeMesh);
     const cylinder=new THREE.CylinderGeometry(1,1,1,384,192,true);cylinder.rotateX(Math.PI/2);
@@ -57,7 +57,7 @@ export class NavigationPreview {
     shapes[1].translate(0,0,-0.5);shapes[2].translate(0,0,0.5);
     shapes.forEach((shape,i)=>{
       const material=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,side:THREE.DoubleSide,
-        vertexShader:vertex,fragmentShader:common+landscape+surface+geometry+'uniform float uReferenceIlluminance;\n'+tonemap+fragment,
+        vertexShader:vertex,fragmentShader:'#define BAKED_TERRAIN\n'+common+landscape+surface+geometry+'uniform float uReferenceIlluminance;\n'+tonemap+fragment,
         uniforms:{...uniforms,uSurfaceKind:{value:i===0 ? 0 : 1},uPreviewLight:{value:this.light.texture},
           uExposure:{value:1},uAdaptive:{value:true},uWhiteBalance:{value:SOLAR_WHITE_BALANCE},
           uMaterialXYZ:{value:MATERIAL_XYZ},uLampXYZ:{value:LAMP_XYZ},uReferenceIlluminance:{value:SOLAR_ILLUMINANCE}}});

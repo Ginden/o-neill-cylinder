@@ -229,3 +229,11 @@ time ratios 0.696 / 0.763, worse than the retained floor.
 `scripts/compare-continuation.mjs`; data is `/tmp/roulette-variance01.json`.
 The original 35–45 ms absolute target remains unmet; this measured improvement
 is retained while further geometry optimization continues.
+
+
+Baked-terrain specialization with runtime normal stencils further reduces
+exact camera time by 6.4–6.7% in the controlled 1280 × 720 comparison, with
+block differences below 0.018 combined SE and unchanged variance. The 940 × 800
+cached probe measures approximately 65/69 ms in Valley/Ground. All 57 browser
+tests pass. The 35–45 ms target remains unmet; see the baked-terrain follow-up
+in [perf-03](perf-03-shader-compile.md#baked-terrain-specialization-2026-11-10).
