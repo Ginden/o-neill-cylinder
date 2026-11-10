@@ -1,4 +1,4 @@
-/* global console, document, performance, PerformanceObserver, requestAnimationFrame, URL, Event */
+/* global console, document, performance, PerformanceObserver, requestAnimationFrame, URL, Event, Worker */
 // Run against npm run dev (or BENCHMARK_URL). Use a hardware GPU for meaningful
 // throughput; report UI cadence separately from completed spectral samples.
 import { chromium } from '@playwright/test';
@@ -12,6 +12,24 @@ try {
   page.on('pageerror', error => console.error(error.message));
   page.on('console', message => { if (message.type() === 'error') console.error(message.text()); });
   await page.addInitScript(() => {
+    globalThis.previewLatencies = [];
+    const tracked = new WeakMap(), post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(message, ...args) {
+      if (!tracked.has(this)) {
+        const state = { interacting: false, start: null }; tracked.set(this, state);
+        this.addEventListener('message', ({ data }) => {
+          if (data.type === 'stats' && data.stats.mode === 'preview' && state.start !== null) {
+            globalThis.previewLatencies.push(performance.now() - state.start); state.start = null;
+          }
+        });
+      }
+      const state = tracked.get(this), interacting = message.state?.interacting;
+      if (interacting !== undefined) {
+        if (interacting && !state.interacting) state.start = performance.now();
+        state.interacting = interacting;
+      }
+      return post.call(this, message, ...args);
+    };
     globalThis.longTasks = [];
     new PerformanceObserver(list => globalThis.longTasks.push(...list.getEntries().map(entry => entry.duration)))
       .observe({ type: 'longtask', buffered: true });
@@ -59,7 +77,8 @@ try {
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     return { gpu: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER), raySize: document.querySelector('#scene').dataset.raySize };
   });
-  console.log(JSON.stringify({ environment, steady, navigation, particle }, null, 2));
+  const stateToPreviewMs = await page.evaluate(() => globalThis.previewLatencies);
+  console.log(JSON.stringify({ environment, steady, navigation, particle, stateToPreviewMs }, null, 2));
 } finally {
   await browser.close();
 }

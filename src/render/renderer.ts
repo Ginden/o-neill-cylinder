@@ -19,6 +19,7 @@ import spectrum from './shaders/spectrum.glsl?raw';
 import cache from './shaders/cache.glsl?raw';
 import cacheDiffusion from './shaders/cache-diffusion.glsl?raw';
 import guides from './shaders/guides.glsl?raw';
+import { GpuWorkQueue } from './gpu-work';
 import { NavigationPreview } from './preview';
 import { terrainAtlasSize } from '../terrain';
 import { DisplayDenoiser,ExposureMeter } from './postprocess';
@@ -33,19 +34,19 @@ const CAMERA_DROPLETS=2,CACHE_DROPLETS=64;
 const CACHE_WARMUP=192;
 // Red-black SOR sweeps of the deep-cloud diffusion solve per cache iteration.
 const DIFFUSION_SWEEPS=16,DIFFUSION_RELAXATION=1.8;
-// A cache iteration runs in bands, one per traced band, so that no single GPU
-// submission traces paths from every cell.
+// Initial partition before timing feedback sizes each cache band. Camera
+// paths pay a separate cache-path budget, independent of these band sizes.
 const CACHE_BANDS=8;
 // Light that has scattered or reflected at least once, on the wall and endcaps
 // (atlas layout in geometry.glsl): camera paths read it at their second
 // surface, and the raster preview shows it. It varies slowly: about 200 m
-// texels, 24576 paths per sample, traced in bands of 3072 so that no
-// submission, least of all a navigation frame, waits long. Path tracing spends
+// texels, 24576 paths per sample, traced in timed bands (initially 3072
+// paths). Atlas draws share their camera submission and its time budget. Path tracing spends
 // an eighth of its paths on it until SURFACE_FILL samples, then a
 // thirty-second; navigation frames add a band each until then. Until filled,
 // camera history is a bounded running average. Static scenes stop refining at
 // SURFACE_SAMPLES; live weather keeps a running average.
-const SURFACE_WIDTH=128,SURFACE_HEIGHT=192,SURFACE_BANDS=8,SURFACE_BAND_PATHS=SURFACE_WIDTH*SURFACE_HEIGHT/SURFACE_BANDS;
+const SURFACE_WIDTH=128,SURFACE_HEIGHT=192,SURFACE_BANDS=8;
 const SURFACE_FILL=64,SURFACE_SAMPLES=4096,SURFACE_WINDOW=16;
 
 export class HabitatRenderer {
@@ -67,6 +68,7 @@ export class HabitatRenderer {
   private band=0;
   private bands=1;
   get sampleInProgress() { return this.band>0; }
+  get canSubmitGpuWork() {return this.work.available>0;}
   private readonly previousCamera = new THREE.Matrix4();
   private physicalState='';
   private terrainState='';
@@ -82,7 +84,10 @@ export class HabitatRenderer {
   private lastDisplayTime=performance.now();
   private readonly exposureMeter:ExposureMeter;
   private lastMovement=0;
-  private frameFence:WebGLSync|null=null;
+  private readonly work:GpuWorkQueue;
+  private cacheBands=CACHE_BANDS;
+  private surfaceBands=SURFACE_BANDS;
+  private cacheBudget=0;
   private meterBusy=false;
   private meterValue:number|null=null;
   /** Increments whenever accumulated samples are discarded. */
@@ -128,6 +133,7 @@ export class HabitatRenderer {
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     if (!this.renderer.extensions.has('EXT_color_buffer_float')) throw new Error('Floating-point render targets are required for physical light accumulation.');
     if (!this.renderer.extensions.has('OES_texture_float_linear')) throw new Error('Linear filtering of floating-point textures is required for physical light transport.');
+    this.work=new GpuWorkQueue(this.renderer.getContext() as WebGL2RenderingContext);
     this.weather = new THREE.Data3DTexture(new Float32Array(1), 1, 1, 1);
     this.weather.format=THREE.RedFormat;
     this.configureTexture(this.weather);
@@ -325,7 +331,7 @@ export class HabitatRenderer {
   }
 
   private resetCache() {
-    this.cacheIteration=0;this.cacheBand=0;
+    this.cacheIteration=0;this.cacheBand=0;this.cacheBudget=0;
     this.clearTargets(this.cacheTargets);
   }
 
@@ -355,10 +361,11 @@ export class HabitatRenderer {
   /** Traces one band of the current cache iteration; the camera keeps reading
    * the previous complete cache until every band is done. */
   private advanceCache() {
+    if (!this.cacheBand) this.cacheBands=this.work.cache.count(CACHE_ANGULAR,CACHE_RADIAL*CACHE_AXIAL);
     const u=this.material.uniforms;
     const source=this.cacheTargets[this.cacheIndex],target=this.cacheTargets[1-this.cacheIndex];
     const rows=CACHE_RADIAL*CACHE_AXIAL;
-    const bottom=Math.floor(this.cacheBand*rows/CACHE_BANDS),top=Math.floor((this.cacheBand+1)*rows/CACHE_BANDS);
+    const bottom=Math.floor(this.cacheBand*rows/this.cacheBands),top=Math.floor((this.cacheBand+1)*rows/this.cacheBands);
     u.uCachePass.value=true;u.uDropletLimit.value=CACHE_DROPLETS;
     u.uCacheIteration.value=this.cacheIteration;
     // The first iterations replace the cache, filling it quickly; damping
@@ -370,7 +377,7 @@ export class HabitatRenderer {
     this.renderer.setRenderTarget(target);this.renderer.render(this.scene,this.screenCamera);
     target.scissorTest=false;
     u.uCachePass.value=false;
-    if (++this.cacheBand<CACHE_BANDS) return;
+    if (++this.cacheBand<this.cacheBands) return;
     this.cacheBand=0;
     this.cacheIndex=1-this.cacheIndex;this.cacheIteration++;
     // Deep cloud follows the diffusion solve, with transport cells as its boundary.
@@ -389,27 +396,35 @@ export class HabitatRenderer {
    * preview keeps the previous complete sample until every band is done. */
   private advanceSurface(cacheActive:boolean,bounded:boolean) {
     if (!bounded && this.surfaceHistory>=SURFACE_SAMPLES) return;
+    if (!this.surfaceBand) this.surfaceBands=this.work.surface.count(SURFACE_WIDTH,SURFACE_HEIGHT);
     const u=this.material.uniforms;
-    const target=this.surfaceTargets[1-this.surfaceIndex],rows=SURFACE_HEIGHT/SURFACE_BANDS;
+    const target=this.surfaceTargets[1-this.surfaceIndex];
+    const bottom=Math.floor(this.surfaceBand*SURFACE_HEIGHT/this.surfaceBands),top=Math.floor((this.surfaceBand+1)*SURFACE_HEIGHT/this.surfaceBands);
     const history=bounded ? Math.min(this.surfaceHistory,SURFACE_WINDOW-1) : this.surfaceHistory;
     u.uSurfacePass.value=true;u.uDropletLimit.value=cacheActive ? CAMERA_DROPLETS : 0;
     u.uSurfaceSample.value=this.surfaceSample;u.uSurfaceHistory.value=history;
     u.uPreviousSurface.value=this.surfaceTargets[this.surfaceIndex].textures[0];
-    target.scissorTest=true;target.scissor.set(0,this.surfaceBand*rows,SURFACE_WIDTH,rows);
+    target.scissorTest=true;target.scissor.set(0,bottom,SURFACE_WIDTH,top-bottom);
     this.renderer.setRenderTarget(target);this.renderer.render(this.scene,this.screenCamera);
     target.scissorTest=false;
     this.renderer.setRenderTarget(null);u.uSurfacePass.value=false;
-    if (++this.surfaceBand<SURFACE_BANDS) return;
+    if (++this.surfaceBand<this.surfaceBands) return;
     this.surfaceBand=0;this.surfaceIndex=1-this.surfaceIndex;
     this.surfaceHistory=history+1;this.surfaceSample++;
     u.uSurfaceLight.value=this.surfaceTargets[this.surfaceIndex].textures[0];
   }
 
   private updateBands(width:number,height:number) {
-    // Cloud walks can take hundreds of events. Smaller submissions preserve
-    // navigation responsiveness without truncating those paths or reducing resolution.
-    const bands=Math.ceil(width*height/(this.material.uniforms.uClouds.value ? 32768 : 196608));
+    const bands=this.work.camera.count(width,height);
     if (bands!==this.bands) {this.bands=bands;this.band=0;}
+  }
+  private cachePaths() {
+    if (!this.cacheBand) this.cacheBands=this.work.cache.count(CACHE_ANGULAR,CACHE_RADIAL*CACHE_AXIAL);
+    return CACHE_ANGULAR*(Math.floor((this.cacheBand+1)*CACHE_RADIAL*CACHE_AXIAL/this.cacheBands)-Math.floor(this.cacheBand*CACHE_RADIAL*CACHE_AXIAL/this.cacheBands));
+  }
+  private surfacePaths() {
+    if (!this.surfaceBand) this.surfaceBands=this.work.surface.count(SURFACE_WIDTH,SURFACE_HEIGHT);
+    return SURFACE_WIDTH*(Math.floor((this.surfaceBand+1)*SURFACE_HEIGHT/this.surfaceBands)-Math.floor(this.surfaceBand*SURFACE_HEIGHT/this.surfaceBands));
   }
 
   resize(width: number, height: number, quality: Settings['quality'], pixelRatio=globalThis.devicePixelRatio ?? 1) {
@@ -441,13 +456,8 @@ export class HabitatRenderer {
       this.resetAccumulation();this.previousCamera.copy(this.camera.matrixWorld);
     }
     if(changed || interacting) this.lastMovement=performance.now();
-    const gl=this.renderer.getContext() as WebGL2RenderingContext;
-    if(this.frameFence) {
-      // Even a display-only draw queues behind unfinished tracing. Never build
-      // a GPU backlog: the preserved canvas already contains the last image.
-      if(gl.clientWaitSync(this.frameFence,0,0)===gl.TIMEOUT_EXPIRED) return false;
-      gl.deleteSync(this.frameFence);this.frameFence=null;
-    }
+    this.work.poll();
+    if (!this.work.available) return false;
     this.updateObjectClearing();
     this.preview.prepare(this.renderer);
     this.mode=interacting || performance.now()-this.lastMovement<200 ? 'preview' : 'path';
@@ -458,55 +468,67 @@ export class HabitatRenderer {
     const bounded=this.liveWeather || (cacheActive && this.cacheIteration<CACHE_WARMUP);
     if(this.mode==='preview') {
       this.preview.render(this.renderer,this.camera,exposure,this.adaptiveExposure);
-      // Weather coefficients are already prepared off-thread. One cache band
-      // per preview keeps warming during a walk without a camera dependency.
-      if (cacheActive) {if (this.diffusionDirty) this.updateDiffusion();this.advanceCache();}
-      if (natural && this.surfaceSample<SURFACE_FILL) this.advanceSurface(cacheActive,bounded);
-      this.frameFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+      if (cacheActive && this.diffusionDirty) this.updateDiffusion();
+      this.work.preview(cacheActive ? {pixels:this.cachePaths(),draw:()=>this.advanceCache()} : null,
+        natural && this.surfaceSample<SURFACE_FILL ? {pixels:this.surfacePaths(),draw:()=>this.advanceSurface(cacheActive,bounded)} : null);
       return true;
     }
-    const previous=this.targets[this.targetIndex];
-    const target=this.targets[1-this.targetIndex];
-    const bottom=Math.floor(this.band*target.height/this.bands);
-    const top=Math.floor((this.band+1)*target.height/this.bands);
-    // Keep individual GPU submissions small enough for input and compositing.
-    // Only complete samples become visible or participate in accumulation.
-    for (const output of [target,this.guideTarget]) {
-      output.scissorTest=true;output.scissor.set(0,bottom,target.width,top-bottom);
+    // Budgets count paths, independently of image size and adaptive band size.
+    if (cacheActive && this.cacheBudget>=this.cachePaths()) {
+      const paths=this.cachePaths();this.cacheBudget-=paths;
+      if (this.diffusionDirty) this.updateDiffusion();
+      this.work.submit('cache',paths,()=>this.advanceCache());return false;
     }
-    if(this.guidesDirty && natural) {
-      this.renderer.setRenderTarget(this.guideTarget);this.renderer.render(this.guideScene,this.screenCamera);
-    }
-    if (cacheActive && this.diffusionDirty) this.updateDiffusion();
-    if (cacheActive) this.advanceCache();
-    this.material.uniforms.uDropletLimit.value=cacheActive ? CAMERA_DROPLETS : 0;
-    this.material.uniforms.uSample.value=this.samples;
-    // Keep the spectral sequence advancing after the temporal weight saturates.
-    // A 1/32 update weight smooths live weather and a warming cache.
-    const warming=bounded || (this.material.uniforms.uSurfaceCache.value && this.surfaceSample<SURFACE_FILL);
-    const history=warming ? Math.min(this.historySamples,31) : this.historySamples;
-    this.material.uniforms.uHistory.value=history;
-    this.material.uniforms.uPrevious.value=previous.textures[0];
-    this.material.uniforms.uPreviousHaze.value=previous.textures[1];
-    this.renderer.setRenderTarget(target);
-    this.renderer.render(this.scene, this.screenCamera);
-    this.renderer.setRenderTarget(null);
-    this.surfaceBudget=Math.min(SURFACE_BANDS*SURFACE_BAND_PATHS,this.surfaceBudget+target.width*(top-bottom)/(this.surfaceSample<SURFACE_FILL ? 8 : 32));
-    while (natural && this.surfaceBudget>=SURFACE_BAND_PATHS) {this.surfaceBudget-=SURFACE_BAND_PATHS;this.advanceSurface(cacheActive,bounded);}
-    if (++this.band<this.bands) {
-      this.frameFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
-      return false;
-    }
-    this.band=0;this.targetIndex=1-this.targetIndex;this.guidesDirty=false;
-    this.displayMaterial.uniforms.uImage.value=this.denoise && this.material.uniforms.uDiagnostic.value===0
-      ? this.denoiser.filter(this.renderer,target,this.guideTarget,history+1) : target.textures[0];
-    if(this.adaptiveExposure && this.material.uniforms.uDiagnostic.value===0 && (this.samples===0 || (this.samples+1)%8===0))
-      this.exposureMeter.measure(this.renderer,target.textures[0]);
-    this.renderer.render(this.displayScene,this.screenCamera);
-    this.historySamples=history+1;
-    this.samples++;
-    this.frameFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
-    return true;
+    if (!this.band && this.targets[0].width*this.targets[0].height>4096)
+      this.updateBands(this.targets[0].width,this.targets[0].height);
+    let complete=false;
+    this.work.submit('camera',this.targets[0].width*(Math.floor((this.band+1)*this.targets[0].height/this.bands)-Math.floor(this.band*this.targets[0].height/this.bands)),()=>{
+      const previous=this.targets[this.targetIndex];
+      const target=this.targets[1-this.targetIndex];
+      const bottom=Math.floor(this.band*target.height/this.bands);
+      const top=Math.floor((this.band+1)*target.height/this.bands);
+      // Keep individual GPU submissions small enough for input and compositing.
+      // Only complete samples become visible or participate in accumulation.
+      for (const output of [target,this.guideTarget]) {
+        output.scissorTest=true;output.scissor.set(0,bottom,target.width,top-bottom);
+      }
+      if(this.guidesDirty && natural) {
+        this.renderer.setRenderTarget(this.guideTarget);this.renderer.render(this.guideScene,this.screenCamera);
+      }
+      this.material.uniforms.uDropletLimit.value=cacheActive ? CAMERA_DROPLETS : 0;
+      this.material.uniforms.uSample.value=this.samples;
+      // Keep the spectral sequence advancing after the temporal weight saturates.
+      // A 1/32 update weight smooths live weather and a warming cache.
+      const warming=bounded || (this.material.uniforms.uSurfaceCache.value && this.surfaceSample<SURFACE_FILL);
+      const history=warming ? Math.min(this.historySamples,31) : this.historySamples;
+      this.material.uniforms.uHistory.value=history;
+      this.material.uniforms.uPrevious.value=previous.textures[0];
+      this.material.uniforms.uPreviousHaze.value=previous.textures[1];
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(this.scene, this.screenCamera);
+      this.renderer.setRenderTarget(null);
+      const paths=target.width*(top-bottom);
+      if (cacheActive) this.cacheBudget+=paths*0.75;
+      if (natural && (bounded || this.surfaceHistory<SURFACE_SAMPLES)) this.surfaceBudget+=paths/(this.surfaceSample<SURFACE_FILL ? 8 : 32);
+      // Tiny atlas draws share the camera submission, so they cannot consume
+      // the second queue slot and finish before the next timer poll. Their
+      // duration is included in the camera band's adaptive timing.
+      while (natural && this.surfaceBudget>=this.surfacePaths() && (bounded || this.surfaceHistory<SURFACE_SAMPLES)) {
+        const count=this.surfacePaths();this.surfaceBudget-=count;
+        this.work.section('surface',count,()=>this.advanceSurface(cacheActive,bounded));
+      }
+      if (++this.band<this.bands) return;
+      this.band=0;this.targetIndex=1-this.targetIndex;this.guidesDirty=false;
+      this.displayMaterial.uniforms.uImage.value=this.denoise && this.material.uniforms.uDiagnostic.value===0
+        ? this.denoiser.filter(this.renderer,target,this.guideTarget,history+1) : target.textures[0];
+      if(this.adaptiveExposure && this.material.uniforms.uDiagnostic.value===0 && (this.samples===0 || (this.samples+1)%8===0))
+        this.exposureMeter.measure(this.renderer,target.textures[0]);
+      this.renderer.render(this.displayScene,this.screenCamera);
+      this.historySamples=history+1;
+      this.samples++;
+      complete=true;
+    });
+    return complete;
   }
 
   luminance() {
@@ -537,7 +559,7 @@ export class HabitatRenderer {
     this.weather.dispose();this.cloudBounds.dispose();
     for (const texture of this.particleTextures) texture.dispose();
     this.preview.dispose();this.denoiser.dispose();this.exposureMeter.dispose();this.guideTarget.dispose();this.guideMaterial.dispose();
-    if(this.frameFence) (this.renderer.getContext() as WebGL2RenderingContext).deleteSync(this.frameFence);
+    this.work.dispose();
     this.renderer.dispose();
   }
 }

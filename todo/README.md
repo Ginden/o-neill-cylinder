@@ -93,6 +93,28 @@ proposed fix and how to check it.
   1.54e-9), confirming that the fixture exercises affected objects. The
   cached-light geometric approximation is documented in the README.
 
+- **perf-04 in progress, not complete:** `gpu-work.ts` enforces two progressive
+  submissions, adapts camera/cache/atlas partitions from measured durations,
+  and bounds slow-device partitions by pixel floors and 256 bands. Small
+  atlas draws are timed separately inside their camera submission, whose
+  aggregate time controls its size. Free slots fill through message tasks;
+  a full queue uses timers. Preview slots alternate when capacity is scarce
+  (the slow-GPU regression caught and fixed atlas starvation).
+  `npm run check` passes (54 tests); the worker suite passed 10/11 before
+  that preview fix, and all five queue/clearing tests passed after it. The
+  interrupted-sample and live-history comparisons remain unchanged and pass.
+  The hardware UI benchmark reports 60 fps, max gap 16.8 ms, no long tasks,
+  and 30.3 ms sent-state-to-preview latency. A same-code pre-change latency
+  baseline still needs measurement. The utilization gate is also unmet:
+  draw-timed busy fractions are 0.966 clear, 0.932 without trees, 0.957 with
+  empty clouds and 0.977–0.983 humid. A separate 64-sample whole-submission
+  timing probe measures 0.968 clear and 0.975 without trees; it includes GPU
+  state work omitted by per-draw queries. Do not close this task by silently
+  changing that measurement definition or lowering the 0.97 requirement.
+  Diagnostic files are `/tmp/profile-pipeline04-fastfill.json`,
+  `/tmp/group-busy04.json` and `/tmp/benchmark-pipeline04-ui.json`;
+  `.local/group-busy04.mjs` reproduces whole-submission timing.
+
 All other tasks remain open. Current GPU baselines still show the cloudy
 cache taking about 235 ms per camera sample and clear-scene GPU utilization
 of 85%; these are not fixed by the completed work.

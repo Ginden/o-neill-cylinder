@@ -40,3 +40,10 @@ Stop tracing when the image has converged, and resume on any change.
   increasing; a camera move resumes within a frame.
 - Browser tests wait for sample counts (`untilRender` with `samplesAbove`):
   check none waits for a count above the cap in a scene that now stops.
+
+## Integration note
+
+The refinement worker now immediately fills a free GPU slot through a
+MessageChannel task. When converged, `canSubmitGpuWork` and the worker's
+refinement/RAF choice must reflect idle state, otherwise a free queue could
+spin the message loop despite no rendering. Drain pending work before idling.

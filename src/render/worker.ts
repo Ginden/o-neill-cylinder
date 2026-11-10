@@ -29,9 +29,15 @@ let sampleRate = 0;
 let frameHandle = 0;
 let refinementHandle: ReturnType<typeof setTimeout>;
 let visible = true;
+let fastRefinement=false;
+const refinementChannel=new MessageChannel();
+refinementChannel.port1.onmessage=()=>{
+  if (!fastRefinement) return;
+  fastRefinement=false;if (visible) frame(performance.now());
+};
 let failed = false;
 
-function stopFrames() { cancelAnimationFrame(frameHandle); clearTimeout(refinementHandle); }
+function stopFrames() { fastRefinement=false;cancelAnimationFrame(frameHandle); clearTimeout(refinementHandle); }
 
 function post(message: RenderResponse) { self.postMessage(message); }
 function fail(error: unknown) {
@@ -122,7 +128,10 @@ function frame(now: number) {
     if (visible) {
       // Refinement is fenced by the GPU, not the monitor refresh. Yield between
       // bands without wasting a whole vsync waiting for a fence to signal.
-      if (renderer?.mode === 'path' && !state.interacting) refinementHandle = setTimeout(() => frame(performance.now()), 0);
+      if (renderer?.mode === 'path' && !state.interacting) {
+        if (renderer.canSubmitGpuWork) {fastRefinement=true;refinementChannel.port2.postMessage(0);}
+        else refinementHandle = setTimeout(() => frame(performance.now()), 0);
+      }
       else frameHandle = requestAnimationFrame(frame);
     }
   } catch (error) { fail(error); }

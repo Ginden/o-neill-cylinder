@@ -27,12 +27,13 @@ try {
     const W = 940, H = 800;
     function requireFields(habitat) {
       const fields = {
-        '': 'renderer preview camera canvas scene screenCamera material targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets displayScene displayMaterial denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration transportOptics band bands raySize samples mode resetAccumulation resetSurface',
+        '': 'renderer preview camera canvas scene screenCamera material targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets displayScene displayMaterial denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration transportOptics work band bands raySize samples mode resetAccumulation resetSurface',
         preview: 'bakeScene bakeCamera terrainMaterial terrain lightMaterial light bakeMesh scene materials prepare invalidate',
+        work: 'record activeWork externalTiming size poll surface', 'work.surface': 'observe',
         denoiser: 'scene camera material targets', exposureMeter: 'scene camera material target'
       };
       for (const [prefix, names] of Object.entries(fields)) for (const name of names.split(' ')) {
-        const owner = prefix ? habitat[prefix] : habitat;
+        const owner = prefix ? prefix.split('.').reduce((value,key)=>value?.[key],habitat) : habitat;
         if (owner?.[name] === undefined) throw new Error(`Profiler needs renderer field ${prefix ? prefix + '.' : ''}${name}`);
       }
     }
@@ -116,7 +117,8 @@ try {
     habitat.resize(W, H, settings.quality, 1);
     const gl = habitat.renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     const original = habitat.renderer.render.bind(habitat.renderer);
-    let queries = null;
+    let queries = null; habitat.work.externalTiming = false;
+    const groups = new Map();
     const tagOf = scene => {
       const u = habitat.material.uniforms;
       if (scene === habitat.scene) return u.uCachePass.value ? 'cache' : u.uSurfacePass.value ? 'surface' : 'camera';
@@ -133,14 +135,33 @@ try {
       if (!queries || !ext) return original(scene, camera);
       const query = gl.createQuery();
       gl.beginQuery(ext.TIME_ELAPSED_EXT, query); original(scene, camera); gl.endQuery(ext.TIME_ELAPSED_EXT);
-      queries.push({ tag: tagOf(scene), query });
+      const target = habitat.renderer.getRenderTarget();
+      const pixels = target?.scissorTest ? target.scissor.z * target.scissor.w : target ? target.width * target.height : W * H;
+      const item = { tag: tagOf(scene), query, pixels };
+      queries.push(item);
+      const group = habitat.work.activeWork;
+      if (group) {if (!groups.has(group)) groups.set(group,[]);groups.get(group).push(item);}
     };
+    function observeTimings() {
+      for (const [group,items] of groups) {
+        if (items.some(item=>!gl.getQueryParameter(item.query,gl.QUERY_RESULT_AVAILABLE))) continue;
+        for (const item of items) if (item.tag==='surface' && group.kind!=='surface')
+          habitat.work.surface.observe(gl.getQueryParameter(item.query,gl.QUERY_RESULT)/1e6,item.pixels);
+        habitat.work.record(group.kind,items.reduce((sum,item)=>sum+gl.getQueryParameter(item.query,gl.QUERY_RESULT)/1e6,0),group.pixels);
+        groups.delete(group);
+      }
+    }
+    async function drain() {
+      while (habitat.work.size) {habitat.work.poll();observeTimings();await timerTick();}
+      observeTimings();
+    }
     async function collect(list) {
       const out = {};
       if (!ext) throw new Error('GPU profiling requires EXT_disjoint_timer_query_webgl2');
       if (!list.length) return out;
       while (!gl.getQueryParameter(list.at(-1).query, gl.QUERY_RESULT_AVAILABLE)) await timerTick();
       if (gl.getParameter(ext.GPU_DISJOINT_EXT)) throw new Error('GPU timer became disjoint; repeat this run');
+      observeTimings();
       for (const { tag, query } of list) { out[tag] = (out[tag] ?? 0) + gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6; gl.deleteQuery(query); }
       return out;
     }
@@ -155,25 +176,27 @@ try {
       habitat.resetAccumulation();
     }
     async function run(label, options = {}) {
-      const { warm = 3, count = 12, tick = timerTick } = options;
+      const { warm = 3, count = 12, tick = () => habitat.work.available ? channelTick() : timerTick() } = options;
       configure(options);
       const guard = performance.now();
       while (habitat.samples < warm) {
         habitat.render(); await tick();
         if (performance.now() - guard > 90000) throw new Error(`warm-up timeout: ${label}`);
       }
-      queries = [];
+      await drain();
+      queries = []; habitat.work.externalTiming = true;
       let calls = 0, misses = 0;
       const startSamples = habitat.samples, cacheStart = habitat.cacheIteration, surfaceStart = habitat.surfaceSample, start = performance.now();
       while (habitat.samples < startSamples + count && performance.now() - start < 60000) {
         const samples = habitat.samples, band = habitat.band;
         calls++;
-        habitat.render();
+        habitat.render(); observeTimings();
         if (habitat.samples === samples && habitat.band === band) misses++;
         await tick();
       }
+      await drain();
       const wall = performance.now() - start, list = queries, done = habitat.samples - startSamples;
-      queries = null;
+      queries = null; habitat.work.externalTiming = false;
       const gpu = await collect(list), total = Object.values(gpu).reduce((a, b) => a + b, 0), per = {};
       for (const [tag, ms] of Object.entries(gpu)) per[tag] = +(ms / done).toFixed(2);
       return { label, raySize: habitat.raySize, bands: habitat.bands, samplesPerSecond: +(done / (wall / 1000)).toFixed(2),
@@ -183,23 +206,23 @@ try {
 
     if (mode === 'perf') {
       const results = [{ gpu: gpuName(gl), timerQueries: !!ext }];
-      results.push(await run('clear valley, timer yield'));
+      results.push(await run('clear valley, bounded pipeline yield'));
       results.push(await run('clear valley, message-channel yield', { tick: channelTick }));
       // Time from the first traced band to the first displayed sample after a camera move.
       {
         configure();
         while (habitat.samples < 2) { habitat.render(); await timerTick(); }
         habitat.camera.position.x += 1e-4;
-        queries = [];
+        queries = []; habitat.work.externalTiming = true;
         let pathStart = null;
         const begin = performance.now();
         while (!(habitat.mode === 'path' && habitat.samples >= 1) && performance.now() - begin < 30000) {
-          habitat.render();
+          habitat.render(); observeTimings();
           if (habitat.mode === 'path' && pathStart === null) pathStart = performance.now();
           await timerTick();
         }
         const firstMs = performance.now() - pathStart, list = queries;
-        queries = null;
+        queries = null; habitat.work.externalTiming = false;
         const gpu = await collect(list);
         for (const tag of Object.keys(gpu)) gpu[tag] = +gpu[tag].toFixed(1);
         results.push({ label: 'first sample after a camera move', previewHoldMs: +(pathStart - begin).toFixed(0), firstSampleMs: +firstMs.toFixed(0), gpuMs: gpu });
@@ -232,18 +255,18 @@ try {
       while (habitat.samples < 2) { habitat.render(); await timerTick(); }
       habitat.camera.position.x += 1e-4;
       {
-        queries = [];
+        queries = []; habitat.work.externalTiming = true;
         let pathStart = null, moved = false;
         const begin = performance.now();
         while (performance.now() - begin < 30000) {
-          habitat.render();
+          habitat.render(); observeTimings();
           moved ||= habitat.mode === 'preview';
           if (moved && habitat.mode === 'path' && pathStart === null) pathStart = performance.now();
           if (moved && habitat.mode === 'path' && habitat.samples >= 1) break;
           await timerTick();
         }
         const firstMs = performance.now() - pathStart, list = queries;
-        queries = null;
+        queries = null; habitat.work.externalTiming = false;
         const gpu = await collect(list);
         for (const tag of Object.keys(gpu)) gpu[tag] = +gpu[tag].toFixed(1);
         results.push({ label: 'first sample after a camera move', previewHoldMs: +(pathStart - begin).toFixed(0), firstSampleMs: +firstMs.toFixed(0), gpuMs: gpu });
@@ -255,10 +278,10 @@ try {
         const times = [];
         for (let i = 0; i < 2; i++) {
           habitat.preview.invalidate(true, true);
-          queries = [];
+          queries = []; habitat.work.externalTiming = true;
           habitat.preview.prepare(habitat.renderer);
           const list = queries;
-          queries = null;
+          queries = null; habitat.work.externalTiming = false;
           times.push(+((await collect(list)).bake ?? 0).toFixed(1));
         }
         results.push({ label: `terrain + anchors + cover + sun bake (${quality})`, atlas: `${habitat.preview.terrain.width}×${habitat.preview.terrain.height}`, gpuMs: times });

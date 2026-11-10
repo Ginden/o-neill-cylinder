@@ -78,7 +78,7 @@ raw sampling noise.
 | `npm run test:browser` | Playwright tests: shader correctness, estimator checks, interface flows |
 | `npm run test:render` | The filter and cloud subset of the browser tests (seconds) |
 | `npm run preview` | Serve the production build |
-| `node scripts/benchmark.mjs` | Measure samples/s and UI cadence on real hardware (see below) |
+| `node scripts/benchmark.mjs` | Measure samples/s, UI cadence and input-to-preview latency (see below) |
 | `node scripts/profile-gpu.mjs <mode>` | Pass GPU timings, cold compile and atlas checks; run one renderer at a time (same environment as benchmark) |
 | `node scripts/benchmark-weather.mjs` | Measure CPU weather steps and cloud-cache coefficient refreshes |
 
@@ -102,6 +102,8 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium-browser \
 ```
 
 Run one renderer at a time: two browsers sharing a GPU measure each other.
+The UI benchmark also reports `stateToPreviewMs`, from a sent interaction
+state to the first preview report; this excludes time before sending.
 
 The CPU benchmark needs no browser or dev server. It reports medians of three
 warmed runs with dry and humid initial conditions, excluding setup and Mie
@@ -142,8 +144,13 @@ CIE Y relative to `SOLAR_ILLUMINANCE`, before display exposure or tone mapping.
 - Up to four **Mie workers** compute particle scattering tables when a particle
   size changes.
 
-The GPU work is cut into small fenced submissions, about one per frame, so
-the desktop and the interface stay responsive while the path tracer runs.
+The GPU queue holds at most two progressive submissions. Band partitions adapt
+from GPU timer queries (or conservative submit-to-fence elapsed time), with
+pixel floors and a 256-band ceiling. Small atlas draws share their camera
+submission and its measured time; cloud-cache bands submit separately.
+The worker fills an available slot with a message task and waits on a timer
+when both slots are occupied. Preview slots alternate fairly between cloud
+and surface work if a slow GPU cannot accept both.
 
 ### Geometry and light sources
 

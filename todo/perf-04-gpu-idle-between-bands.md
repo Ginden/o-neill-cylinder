@@ -68,3 +68,11 @@ A `MessageChannel` yield alone is not the fix: it spins a core.
   explains why). Two bands is the bound; do not make it configurable.
 - `AGENTS.md` and the README describe "one submission per frame"; update
   both.
+
+## Implementation status (2026-11-10)
+
+The two-submission adaptive pipeline is implemented and correctness/UI checks
+pass, including a slow-device preview fairness fix. The GPU utilization gate
+and pre-change interaction-latency comparison are not yet verified. Current
+measurements and exact remaining gates are recorded in
+[the task index](README.md#progress-2026-11-10); this task remains open.
