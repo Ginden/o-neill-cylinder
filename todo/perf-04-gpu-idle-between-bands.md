@@ -117,3 +117,21 @@ another. Hardware idle activity is zero between browser workloads.
 checks passed during the shorter-target trial. The retained 12/8 ms targets
 are the original tested values; the final scheduling change only alters the
 yield between bounded submissions.
+
+
+## Timer polling follow-up (2026-11-10)
+
+Timer disjoint validation now follows fence retirement, rather than making a
+synchronous driver query on every unsuccessful fence poll. A clock-reset
+regression verifies that invalid timing from both retiring and still-pending
+work is discarded, and later valid timings resume adaptive sizing.
+`npm run check` passes (55 unit tests), along with the four focused queue,
+interrupted-sample and live-history browser checks.
+
+No throughput gain is claimed: a same-renderer alternating clear-scene run
+measures 14.82 / 14.79 / 14.81 samples/s (new / old / new). Other portions of
+that run were affected by a competing GPU workload and cannot establish a
+scheduler improvement. This cleanup does not satisfy the remaining utilization
+gate. Evidence: `/tmp/disjoint04-paired.json`, `/tmp/disjoint04-check.log`,
+`/tmp/disjoint04-browser.log`; `.local/disjoint04-paired.mjs` reproduces the
+alternating comparison against the committed pre-change poll method.

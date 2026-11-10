@@ -47,11 +47,6 @@ export class GpuWorkQueue {
   get available() {return 2-this.pending.length;}
   poll() {
     const gl=this.gl;
-    const disjoint=this.timer && (this.pending.length || this.queries.length) && gl.getParameter(this.timer.GPU_DISJOINT_EXT);
-    if (disjoint) for (const job of [...this.pending,...this.queries]) {
-      for (const segment of job.segments) gl.deleteQuery(segment.query);
-      job.segments.length=0;job.discard=true;
-    }
     while (this.pending.length) {
       const job=this.pending[0],status=gl.clientWaitSync(job.fence,0,0);
       if (status===gl.TIMEOUT_EXPIRED) break;
@@ -59,6 +54,13 @@ export class GpuWorkQueue {
       this.pending.shift();gl.deleteSync(job.fence);
       if (job.segments.length) this.queries.push(job);
       else if (!job.external && !job.discard) this.record(job.kind,performance.now()-job.submitted,job.pixels);
+    }
+    // Timer validity is needed when retiring results, not while every fence
+    // is still pending. Avoid a synchronous driver query on each empty poll.
+    const disjoint=this.timer && this.queries.length && gl.getParameter(this.timer.GPU_DISJOINT_EXT);
+    if (disjoint) for (const job of [...this.pending,...this.queries]) {
+      for (const segment of job.segments) gl.deleteQuery(segment.query);
+      job.segments.length=0;job.discard=true;
     }
     for (let i=0;i<this.queries.length;) {
       const job=this.queries[i];
