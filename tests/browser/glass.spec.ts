@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { openIsolatedPage } from './isolated';
 import { plateReference } from '../glass-reference';
 
-const files=['common','landscape','surface','geometry','spectrum','cache','transport'];
+const files=['common','landscape','surface','geometry','spectrum','coefficients','cache','transport'];
 const source=async()=>(await Promise.all(files.map(file=>readFile(`src/render/shaders/${file}.glsl`,'utf8')))).join('\n');
 
 test('GPU glass conserves energy and matches separate s/p internal reflections',async({page})=>{

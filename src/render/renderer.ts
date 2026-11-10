@@ -2,28 +2,22 @@ import * as THREE from 'three';
 import type { Settings } from '../settings';
 import { backgroundAt,rayleighPerKm } from '../physics';
 import { mirrorGeometry, paneRouteSources, sunDirection } from '../optics';
-import { particleOptics, PHASE_TABLE_SIZE, SPECTRAL_BINS } from './mie';
+import { ParticleTextures } from './particle-textures';
 import type { Populations } from './particles';
 import { LAMP_RADIANCE_SCALE, SOLAR_ILLUMINANCE } from './solar';
 import type { WeatherSnapshot } from '../weather/client';
-import common from './shaders/common.glsl?raw';
-import landscape from './shaders/landscape.glsl?raw';
-import surface from './shaders/surface.glsl?raw';
-import atmosphere from './shaders/atmosphere.glsl?raw';
-import geometry from './shaders/geometry.glsl?raw';
-import transport from './shaders/transport.glsl?raw';
+import { tracerShader } from './shader-programs';
 import display from './shaders/display.glsl?raw';
 import tonemap from './shaders/tonemap.glsl?raw';
 import { SOLAR_BANDS,SOLAR_WHITE_BALANCE } from './color';
-import spectrum from './shaders/spectrum.glsl?raw';
-import cache from './shaders/cache.glsl?raw';
 import cacheDiffusion from './shaders/cache-diffusion.glsl?raw';
-import guides from './shaders/guides.glsl?raw';
 import { GpuWorkQueue } from './gpu-work';
+import { compileScene,prepareCompilation } from './compile';
+import { CameraPrograms } from './camera-programs';
 import { NavigationPreview } from './preview';
 import { terrainAtlasSize } from '../terrain';
 import { DisplayDenoiser,ExposureMeter } from './postprocess';
-import { CACHE_ANGULAR,CACHE_AXIAL,CACHE_RADIAL,cacheOptics } from './cache';
+import { CACHE_ANGULAR,CACHE_AXIAL,CACHE_RADIAL } from './cache';
 import type { CacheOptics } from './cache';
 
 // Droplet scatterings traced exactly before a path ends in the cache. Cache
@@ -52,14 +46,12 @@ const SURFACE_FILL=64,SURFACE_SAMPLES=4096,SURFACE_WINDOW=16;
 export class HabitatRenderer {
   readonly camera = new THREE.PerspectiveCamera(70, 1, 0.001, 200);
   readonly renderer: THREE.WebGLRenderer;
-  private readonly scene = new THREE.Scene();
+  private readonly cameraPrograms:CameraPrograms;
+  private get scene() {return this.cameraPrograms.scene;}
   private readonly screenCamera = new THREE.Camera();
   private weather: THREE.Data3DTexture;
   private cloudBounds: THREE.Data3DTexture;
-  private readonly particleTextures=[0,1].map(()=>new THREE.DataTexture(new Float32Array(4),1,1,THREE.RGBAFormat,THREE.FloatType));
-  private particleState='';
-  private aerosolExtinction=1;
-  private aerosolBlueRatio=1;
+  private readonly particles=new ParticleTextures();
   private readonly material: THREE.ShaderMaterial;
   private readonly displayMaterial: THREE.ShaderMaterial;
   private readonly displayScene = new THREE.Scene();
@@ -74,9 +66,9 @@ export class HabitatRenderer {
   private terrainState='';
   private readonly preview:NavigationPreview;
   private readonly denoiser:DisplayDenoiser;
-  private readonly guideTarget=new THREE.WebGLRenderTarget(1,1,{count:3,type:THREE.FloatType,depthBuffer:false});
-  private readonly guideScene=new THREE.Scene();
-  private readonly guideMaterial:THREE.ShaderMaterial;
+  private get guideTarget() {return this.cameraPrograms.guideTarget;}
+  private get guideScene() {return this.cameraPrograms.guideScene;}
+  get guideMaterial() {return this.cameraPrograms.guideMaterial;}
   private guidesDirty=true;
   private denoise=true;
   private adaptiveExposure=true;
@@ -123,12 +115,20 @@ export class HabitatRenderer {
   private surfaceBudget=0;
   transportOptics!:CacheOptics;
   private settings:Settings;
+  private previewReady=true;
+  private supportReady=true;
+  /** The worker holds physical passes until matching weather coefficients arrive. */
+  transportReady=true;
+  get preparing():'shaders'|'atmosphere'|null {
+    return !this.previewReady || !this.supportReady || !this.cameraPrograms.ready(this.material.uniforms.uDiagnostic.value===0)
+      ? 'shaders' : !this.particles.ready || !this.transportReady ? 'atmosphere' : null;
+  }
   mode:'preview'|'path'='preview';
   samples=0;
   raySize='';
   private readonly geometry = new THREE.PlaneGeometry(2, 2);
 
-  constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas, settings: Settings, populations?: Populations) {
+  constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas, settings: Settings, populations?: Populations|null) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     if (!this.renderer.extensions.has('EXT_color_buffer_float')) throw new Error('Floating-point render targets are required for physical light accumulation.');
@@ -144,7 +144,7 @@ export class HabitatRenderer {
       glslVersion: THREE.GLSL3,
       depthTest: false, depthWrite: false,
       vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: common + landscape + surface + geometry + spectrum + cache + transport + atmosphere,
+      fragmentShader: tracerShader,
       uniforms: {
         uRadius: { value: settings.radius }, uLength: { value: settings.length },
         uGravity: { value: settings.gravity }, uPressure: { value: settings.pressure },
@@ -155,7 +155,7 @@ export class HabitatRenderer {
         uTerrain:{value:null},uAnchorTerrain:{value:null},uCachedTerrain:{value:true},uLandCover:{value:null},uLandUse:{value:true},
         uObjectClearing:{value:new THREE.Vector3()},
         uSolarPower: { value: settings.solarPower },
-        uAerosolPhase:{value:this.particleTextures[0]},uCloudPhase:{value:this.particleTextures[1]},
+        uAerosolPhase:{value:this.particles.textures[0]},uCloudPhase:{value:this.particles.textures[1]},
         uAerosolScale:{value:1},uReferenceIlluminance:{value:SOLAR_ILLUMINANCE},uLampScale:{value:LAMP_RADIANCE_SCALE},
         uSun: {value: new THREE.Vector3()},uMirrorCount:{value:0},
         uMirrorCenter:{value:Array.from({length:3},()=>new THREE.Vector3())},
@@ -175,7 +175,7 @@ export class HabitatRenderer {
         uSolarBands:{value:SOLAR_BANDS},uSurfaceLight:{value:this.surfaceTargets[0].textures[0]},uSurfaceCache:{value:true},uPaneSources:{value:new THREE.Vector4()}
       }
     });
-    this.scene.add(new THREE.Mesh(this.geometry, this.material));
+    this.cameraPrograms=new CameraPrograms(this.material,this.geometry);
     this.displayMaterial=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
       vertexShader:'void main() { gl_Position=vec4(position.xy,0.0,1.0); }',fragmentShader:'uniform float uReferenceIlluminance;\n'+tonemap+display,
       uniforms:{uImage:{value:this.targets[0].textures[0]},uExposure:{value:settings.exposure},
@@ -188,10 +188,6 @@ export class HabitatRenderer {
     this.material.uniforms.uLandCover.value=this.preview.cover.texture;
     this.denoiser=new DisplayDenoiser(this.geometry);
     this.exposureMeter=new ExposureMeter(this.geometry);
-    this.guideMaterial=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
-      vertexShader:'void main(){gl_Position=vec4(position.xy,0.0,1.0);}',
-      fragmentShader:common+landscape+surface+geometry+guides,uniforms:this.material.uniforms});
-    this.guideScene.add(new THREE.Mesh(this.geometry,this.guideMaterial));
     this.diffusionMaterial=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
       vertexShader:'void main(){gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:cacheDiffusion,
       uniforms:{uFluence:{value:null},uFlux:{value:null},uDiffusion:{value:this.diffusionTextures[0]},uAbsorption:{value:this.diffusionTextures[1]},
@@ -199,6 +195,25 @@ export class HabitatRenderer {
     this.diffusionScene.add(new THREE.Mesh(this.geometry,this.diffusionMaterial));
     this.settings=settings;
     this.apply(settings,populations);
+  }
+
+  /** The worker starts compilation before particle tables arrive. Controlled
+   * renderers may still compile on first use, including shader experiments. */
+  async compile() {
+    // compileScene validates failures after completion; avoid three.js reading
+    // every successful shader/program log again on its first draw.
+    if (!prepareCompilation(this.renderer)) return;
+    this.previewReady=false;this.supportReady=false;
+    const preview=this.preview.compile(this.renderer,this.camera).then(()=>{this.previewReady=true;});
+    // Submit small display programs before the long tracer, so they don't
+    // start compiling only after its first sample.
+    const display=compileScene(this.renderer,this.displayScene,this.screenCamera,null);
+    const denoise=this.denoiser.compile(this.renderer),meter=this.exposureMeter.compile(this.renderer);
+    const diffusion=compileScene(this.renderer,this.diffusionScene,this.screenCamera,this.cacheTargets[0]);
+    const guides=compileScene(this.renderer,this.guideScene,this.screenCamera,this.guideTarget);
+    const tracer=this.cameraPrograms.compile(this.renderer,this.screenCamera,this.targets[0]);
+    const support=Promise.all([display,denoise,meter,diffusion,guides]).then(()=>{this.supportReady=true;});
+    await Promise.all([preview,support,tracer]);
   }
 
   private configureTexture(texture: THREE.Data3DTexture) {
@@ -244,29 +259,18 @@ export class HabitatRenderer {
     } else {image.data=data;this.cloudBounds.needsUpdate=true;}
   }
 
-  apply(s: Settings, preparedPopulations?: Populations) {
+  apply(s: Settings, preparedPopulations?: Populations|null) {
     const u = this.material.uniforms;
     const liveWeather=s.clouds && !s.paused && s.pressure>0;
     // Retain the live estimate as a bounded warm start when pausing. Its weight
     // decays as the frozen field converges; the spectral sequence never rewinds.
     if (this.liveWeather!==liveWeather) this.band=0;
     this.liveWeather=liveWeather;
-    const particleState=JSON.stringify([s.aerosolRadius,s.cloudRadius]);
-    if (particleState!==this.particleState) {
-      const populations=preparedPopulations ?? [particleOptics(s.aerosolRadius,0.35,[1.5,0.01]),particleOptics(s.cloudRadius,0.35,[1.333,1e-9])];
-      populations.forEach((population,i)=>{
-        this.particleTextures[i].dispose();
-        const texture=new THREE.DataTexture(population.data,PHASE_TABLE_SIZE,SPECTRAL_BINS,THREE.RGBAFormat,THREE.FloatType);
-        texture.needsUpdate=true;this.particleTextures[i]=texture;
-        const name=i===0 ? 'Aerosol' : 'Cloud';
-        u[`u${name}Phase`].value=texture;
-      });
-      u.uAerosolScale.value=1/populations[0].greenExtinction;
-      this.aerosolExtinction=populations[0].maximumExtinction/populations[0].greenExtinction;
-      this.aerosolBlueRatio=populations[0].data[6*PHASE_TABLE_SIZE*4+2]/populations[0].greenExtinction;
-      u.uCloudAsymmetry.value=populations[1].greenAsymmetry;
-      this.transportOptics=cacheOptics(populations);this.particleState=particleState;
-    }
+    this.particles.apply(s,preparedPopulations);
+    const particleState=this.particles.key;
+    u.uAerosolPhase.value=this.particles.textures[0];u.uCloudPhase.value=this.particles.textures[1];
+    u.uAerosolScale.value=this.particles.aerosolScale;u.uCloudAsymmetry.value=this.particles.cloudAsymmetry;
+    if (this.particles.ready) this.transportOptics=this.particles.optics;
     const scalar = {
       uRadius: s.radius, uLength: s.length, uGravity: s.gravity, uPressure: s.pressure,
       uTemperature: s.temperature + 273.15, uLapse: s.lapseRate,
@@ -291,7 +295,7 @@ export class HabitatRenderer {
     const density=Math.max(...[0,s.radius].map(r=>{
       const b=backgroundAt(r,s);return b.pressure/101325*288.15/b.temperature;
     }));
-    u.uAirMajorant.value=(0.063+s.aerosol*this.aerosolExtinction)*density*1.0001;
+    u.uAirMajorant.value=(0.063+s.aerosol*this.particles.aerosolExtinction)*density*1.0001;
     u.uSteps.value = { fast: 28, balanced: 56, high: 112 }[s.quality];
     u.uDiagnostic.value = ['natural', 'transmission', 'density', 'cloud'].indexOf(s.diagnostic);
     this.displayMaterial.uniforms.uDiagnostic.value=u.uDiagnostic.value;
@@ -458,16 +462,20 @@ export class HabitatRenderer {
     if(changed || interacting) this.lastMovement=performance.now();
     this.work.poll();
     if (!this.work.available) return false;
+    if (!this.previewReady) {this.mode='preview';return false;}
     this.updateObjectClearing();
     this.preview.prepare(this.renderer);
-    this.mode=interacting || performance.now()-this.lastMovement<200 ? 'preview' : 'path';
     const natural=this.material.uniforms.uDiagnostic.value===0;
+    this.cameraPrograms.use(natural);
+    const physicalReady=this.supportReady && this.cameraPrograms.ready(natural) && this.particles.ready && this.transportReady;
+    this.mode=interacting || !physicalReady || performance.now()-this.lastMovement<200 ? 'preview' : 'path';
     const cacheActive=this.cacheActive;
     // Live weather, and a warming cache, change what paths return: their
     // estimates are bounded running averages; static scenes use the exact mean.
     const bounded=this.liveWeather || (cacheActive && this.cacheIteration<CACHE_WARMUP);
     if(this.mode==='preview') {
       this.preview.render(this.renderer,this.camera,exposure,this.adaptiveExposure);
+      if (!physicalReady) {this.work.preview(null,null);return true;}
       if (cacheActive && this.diffusionDirty) this.updateDiffusion();
       this.work.preview(cacheActive ? {pixels:this.cachePaths(),draw:()=>this.advanceCache()} : null,
         natural && this.surfaceSample<SURFACE_FILL ? {pixels:this.surfacePaths(),draw:()=>this.advanceSurface(cacheActive,bounded)} : null);
@@ -548,7 +556,7 @@ export class HabitatRenderer {
   }
 
   get clearAirBlueExtinction() {
-    return rayleighPerKm(440)+this.material.uniforms.uAerosol.value*this.aerosolBlueRatio;
+    return rayleighPerKm(440)+this.material.uniforms.uAerosol.value*this.particles.blueRatio;
   }
 
   dispose() {
@@ -556,9 +564,10 @@ export class HabitatRenderer {
     for (const target of [...this.targets,...this.cacheTargets,...this.surfaceTargets]) target.dispose();
     for (const texture of this.diffusionTextures) texture.dispose();
     this.diffusionMaterial.dispose();
+    this.cameraPrograms.dispose();
     this.weather.dispose();this.cloudBounds.dispose();
-    for (const texture of this.particleTextures) texture.dispose();
-    this.preview.dispose();this.denoiser.dispose();this.exposureMeter.dispose();this.guideTarget.dispose();this.guideMaterial.dispose();
+    this.particles.dispose();
+    this.preview.dispose();this.denoiser.dispose();this.exposureMeter.dispose();
     this.work.dispose();
     this.renderer.dispose();
   }

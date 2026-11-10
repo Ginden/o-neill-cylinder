@@ -15,6 +15,7 @@ export interface RenderState {
 export interface RenderStats {
   samples: number;
   mode: 'preview' | 'path';
+  preparing:'shaders'|'atmosphere'|null;
   raySize: string;
   /** Increments whenever accumulated samples are discarded. */
   accumulation: number;

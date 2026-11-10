@@ -17,6 +17,7 @@ let populations: Populations | undefined;
 let transportOptics:CacheOptics|undefined;
 let particleState = '';
 let appliedState = '';
+let appliedPopulations:Populations|undefined;
 let size = '';
 let previous = performance.now();
 let lastStats = 0;
@@ -51,20 +52,25 @@ function fail(error: unknown) {
 const particles = new ParticlePool(undefined, event => fail(new Error(event.message)));
 
 function applyState() {
-  if (failed || !populations || !weather.matches(state.settings)) return;
+  if (failed) return;
   const nextState = JSON.stringify(state.settings);
+  const created=!renderer;
   if (!renderer) {
-    renderer = new HabitatRenderer(canvas, state.settings, populations);
+    renderer = new HabitatRenderer(canvas, state.settings, populations??null);
     appliedState = nextState;
-  } else if (appliedState !== nextState) {
-    renderer.apply(state.settings, populations);
+    appliedPopulations=populations;
+  } else if (appliedState !== nextState || appliedPopulations!==populations) {
+    renderer.apply(state.settings, populations??null);
     appliedState = nextState;
+    appliedPopulations=populations;
   }
+  renderer.transportReady=!!populations && weather.matches(state.settings);
   const nextSize = JSON.stringify([state.width, state.height, state.pixelRatio, state.settings.quality]);
   if (nextSize !== size) {
     renderer.resize(state.width, state.height, state.settings.quality, state.pixelRatio);
     size = nextSize;
   }
+  if (created) void renderer.compile().catch(fail);
 }
 
 function configureWeather() {
@@ -95,7 +101,7 @@ function frame(now: number) {
     weather.update((now - previous) / 1000, state.settings);
     previous = now;
     const prepared=weather.matches(state.settings);
-    if (prepared && !renderer?.sampleInProgress) applyState();
+    if (!renderer?.sampleInProgress) applyState();
     if (renderer) {
       if (prepared && weatherDirty && !renderer.sampleInProgress) {
         renderer.setWeather(latestWeather!);
@@ -115,10 +121,10 @@ function frame(now: number) {
       }
       // Every change of the image's state is reported as it happens; readouts
       // also refresh ten times a second.
-      const report = [renderer.samples, renderer.mode, renderer.raySize, renderer.accumulation].join();
+      const report = [renderer.samples, renderer.mode, renderer.preparing, renderer.raySize, renderer.accumulation].join();
       if (report !== lastReport || now - lastStats >= 100) {
         post({ type: 'stats', stats: {
-          samples: renderer.samples, mode: renderer.mode, raySize: renderer.raySize, accumulation: renderer.accumulation,
+          samples: renderer.samples, mode: renderer.mode, preparing:renderer.preparing, raySize: renderer.raySize, accumulation: renderer.accumulation,
           luminance: renderer.luminance(), clearAirBlueExtinction: renderer.clearAirBlueExtinction,
           weather: weather.stats, fps, sampleRate
         } });

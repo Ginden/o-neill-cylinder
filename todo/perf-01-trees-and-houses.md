@@ -144,3 +144,13 @@ Artifacts: `/tmp/objects01-{full-browser,robustness,compare,noobj,resolved,final
 `.local/objects-resolved01.mjs` reproduces the resolved comparison using the
 saved pre-change shaders in `/tmp/before-objects01`; `.local/objects-gbuffer01.mjs`
 and `.local/objects-reference01.mjs` reproduce the horizon diagnosis.
+
+Possible next experiment (not implemented): bake exact house presence once
+per 30 m lot, replacing repeated `buildingDensity` calls in candidate tests.
+The default has 838 × 800 lots; the maximum supported radius/length needs
+about 11.2 million R8 texels, which fit in a packed 4096² texture. Preserve
+the current land-cover guard and procedural hash/center arithmetic, compare
+every baked bit against an independent procedural probe, and rerun geometry
+and image comparisons. This could remove shader work as well as an inlined
+procedural copy; its benefit has not been measured. Tree-grid storage is much
+larger and should not be inferred from the house-grid estimate.

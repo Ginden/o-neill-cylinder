@@ -10,6 +10,7 @@ import fragment from './shaders/preview-fragment.glsl?raw';
 import tonemap from './shaders/tonemap.glsl?raw';
 import { MATERIAL_XYZ,SOLAR_WHITE_BALANCE,LAMP_XYZ } from './color';
 import { SOLAR_ILLUMINANCE } from './solar';
+import { compileScene } from './compile';
 
 const fullscreenVertex='void main(){gl_Position=vec4(position.xy,0.0,1.0);}';
 type Uniforms=Record<string,THREE.IUniform>;
@@ -71,6 +72,14 @@ export class NavigationPreview {
   }
   invalidate(terrainChanged:boolean,lightingChanged:boolean) {
     this.terrainDirty ||= terrainChanged;this.lightingDirty ||= lightingChanged || terrainChanged;
+  }
+  compile(renderer:THREE.WebGLRenderer,camera:THREE.Camera) {
+    this.bakeMesh.material=this.terrainMaterial;
+    const terrain=compileScene(renderer,this.bakeScene,this.bakeCamera,this.terrain);
+    this.bakeMesh.material=this.lightMaterial;
+    const light=compileScene(renderer,this.bakeScene,this.bakeCamera,this.light);
+    this.bakeMesh.material=this.terrainMaterial;
+    return Promise.all([terrain,light,compileScene(renderer,this.scene,camera,null)]);
   }
   prepare(renderer:THREE.WebGLRenderer) {
     if(this.terrainDirty) {

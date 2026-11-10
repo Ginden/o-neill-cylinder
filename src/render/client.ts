@@ -19,7 +19,7 @@ export class RenderClient {
   private nextScreenshot = 0;
   private readonly screenshots = new Map<number, { resolve: (blob: Blob) => void; reject: (error: Error) => void }>();
   stats: RenderStats = {
-    samples: 0, mode: 'preview', raySize: '', accumulation: 0, luminance: null, clearAirBlueExtinction: 0,
+    samples: 0, mode: 'preview', preparing:'shaders',raySize: '', accumulation: 0, luminance: null, clearAirBlueExtinction: 0,
     weather: { seconds: 0, maxWind: 0, cloudMass: 0, cloudFraction: 0, maxTemperatureAnomaly: 0, achievedSpeed: 0 },
     fps: 0, sampleRate: 0
   };
@@ -35,6 +35,7 @@ export class RenderClient {
         this.stats = data.stats;
         canvas.dataset.samples = String(data.stats.samples);
         canvas.dataset.mode = data.stats.mode;
+        canvas.dataset.preparing=data.stats.preparing??'';
         canvas.dataset.raySize = data.stats.raySize;
         canvas.dataset.accumulation = String(data.stats.accumulation);
         // Each new sample, mode or image size is an event: scripts and tests

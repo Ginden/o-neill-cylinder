@@ -27,7 +27,8 @@ try {
     const W = 940, H = 800;
     function requireFields(habitat) {
       const fields = {
-        '': 'renderer preview camera canvas scene screenCamera material targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets displayScene displayMaterial denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration transportOptics work band bands raySize samples mode resetAccumulation resetSurface',
+        '': 'renderer preview camera canvas scene screenCamera material cameraPrograms targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets displayScene displayMaterial denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration transportOptics work band bands raySize samples mode resetAccumulation resetSurface',
+        cameraPrograms:'diagnosticMaterial use',
         preview: 'bakeScene bakeCamera terrainMaterial terrain lightMaterial light bakeMesh scene materials prepare invalidate',
         work: 'record activeWork externalTiming size poll surface', 'work.surface': 'observe',
         denoiser: 'scene camera material targets', exposureMeter: 'scene camera material target'
@@ -74,13 +75,14 @@ try {
           ['sun bake', p.bakeScene, p.bakeCamera, p.lightMaterial, p.light, () => { p.bakeMesh.material = p.lightMaterial; }],
           ['raster preview', p.scene, habitat.camera, p.materials[0], null],
           ['guides', habitat.guideScene, habitat.screenCamera, habitat.guideMaterial, habitat.guideTarget],
-          ['path tracer', habitat.scene, habitat.screenCamera, habitat.material, habitat.targets[0]],
+          ['diagnostic', habitat.scene, habitat.screenCamera, habitat.cameraPrograms.diagnosticMaterial, habitat.targets[0], () => habitat.cameraPrograms.use(false)],
+          ['path tracer', habitat.scene, habitat.screenCamera, habitat.material, habitat.targets[0], () => habitat.cameraPrograms.use(true)],
           ['cache diffusion', habitat.diffusionScene, habitat.screenCamera, habitat.diffusionMaterial, habitat.cacheTargets[0]],
           ['denoiser', habitat.denoiser.scene, habitat.denoiser.camera, habitat.denoiser.material, habitat.denoiser.targets[0]],
           ['display', habitat.displayScene, habitat.screenCamera, habitat.displayMaterial, null],
           ['meter', habitat.exposureMeter.scene, habitat.exposureMeter.camera, habitat.exposureMeter.material, habitat.exposureMeter.target]
         ];
-        for (const material of [p.terrainMaterial, p.lightMaterial, ...p.materials, habitat.guideMaterial, habitat.material]) inject(material);
+        for (const material of [p.terrainMaterial, p.lightMaterial, ...p.materials, habitat.guideMaterial, habitat.material, habitat.cameraPrograms.diagnosticMaterial]) inject(material);
         const rows = {}, programs = [];
         const start = performance.now();
         for (const [name, scene, camera, material, target, setup] of jobs) {
@@ -296,7 +298,7 @@ try {
       };
       const variants = {
         'no trees or houses (traceObjects stubbed)': stub(base, 'float traceObjects(vec3 p,vec3 d,float limit,bool shadow,out vec4 normalKind,out vec2 id) {', 'normalKind=vec4(0.0);id=vec2(0.0);return limit;'),
-        'no diagnostic layer (diagnosticColor stubbed)': stub(base, 'vec3 diagnosticColor(vec3 ray) {', 'return vec3(0.0);'),
+        'no cloud-cache starter (startCachePath stubbed)': stub(base, 'bool startCachePath(out vec3 origin,out vec3 direction,out float density,out int hero,out bool air) {', 'origin=vec3(0.0);direction=vec3(0,0,1);density=1.0;hero=0;air=false;outColor=vec4(0.0);outHaze=vec4(0.0);return false;'),
         'no pane-route search (paneRoutes stubbed)': stub(base, 'float paneRoutes(vec3 p,vec3 sun,bool draw,out PaneRoute route) {', 'route=PaneRoute(vec3(0.0),0.0,0.0,0.0,0);return 0.0;'),
         'radial terrain normals (terrainNormal stubbed)': stub(base, 'vec3 terrainNormal(vec3 p) {', 'return -normalize(vec3(p.xy,0.0));')
       };
@@ -311,7 +313,6 @@ try {
         const compileMs = +(performance.now() - t).toFixed(0);
         r.setRenderTarget(null);
         const row = { label: `tracer compile: ${label}`, compileMs };
-        if (label.startsWith('terrain-only')) row.steady = await run('valley, terrain-only hit normals', { count: 8 });
         results.push(row);
       }
       habitat.material.fragmentShader = base; habitat.material.needsUpdate = true;

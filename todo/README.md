@@ -130,8 +130,20 @@ proposed fix and how to check it.
 Tasks **perf-01, perf-02, perf-03, perf-04 and perf-10** remain open. The
 latest geometry run measures clear GPU busy fractions of 0.76–0.90 and
 humid 0.83–0.84, below perf-04's gate; timing/latency comparisons still need
-to be resolved there. Cache scheduling, asynchronous compilation and
-convergence-based idling are still outstanding.
+to be resolved there. Cache scheduling and convergence-based idling are still
+outstanding.
+
+- **perf-03 in progress, not complete:** the renderer is created before Mie
+  tables arrive, compiles programs asynchronously where supported, and keeps
+  the preview active while physical dependencies are pending. Diagnostics
+  have a separate program. Full browser coverage (47 checks), shader failure
+  tests and the exact estimator comparison pass. The tracer compiles in
+  8.89 s; on the real cold app the preview appears after 1.56 s and a traced
+  image after 10.62 s. Typical drag latency is 17–18 ms, but a 3.18 s GPU-side
+  pause remains, even with a compiler-only second context. Route-search
+  deduplication was rejected because its 0.46 s compile saving cost 10% of
+  tracing performance. [perf-03](perf-03-shader-compile.md#implementation-status-2026-11-10)
+  records the unresolved gate and complete experiment details.
 
 ## How the numbers were measured
 

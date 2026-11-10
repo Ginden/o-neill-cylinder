@@ -96,3 +96,62 @@ shrink it.
   space); precompile with the target that the pass will draw to, or the first
   draw compiles a second variant.
 - Update the README's "expect 10–20 s" afterwards.
+
+## Implementation status (2026-11-10)
+
+**In progress, not complete.** The worker creates its renderer with placeholder
+particle textures immediately, applies pending settings to the raster preview,
+and overlaps shader compilation with the particle pool. Physical passes wait
+for matching tables and weather coefficients. `compileScene` uses the actual
+render target and `compileAsync`; preview programs are submitted first. Guides,
+display/denoising/meter/diffusion support and camera programs have explicit
+readiness gates. Without the extension, first-use compilation is retained.
+Failed links are reported in either path. Successful shader info logs are no
+longer read again at first use; those reads cost 50–240 ms on this NVIDIA driver.
+
+Diagnostics now have their own program, without transport. `coefficients.glsl`
+holds shared particle rows, Rayleigh coefficients and wavelength preparation;
+`shader-programs.ts` owns composition. A proposed shared NEE/Sun-hit route
+search was tested and rejected: on one GPU/context, serial query copies cost
+74.98 ms per camera sample and 9.01 s cold compile; sharing cost 82.72 ms and
+8.55 s. Deferred initialization still cost 82.28 ms (8.20 s compile). Keeping
+the faster original routing also avoids an unnecessary transport refactor.
+
+The full 47-test browser run passes, including explicit shader failure and
+startup dependency tests. The latter models completion flags on SwiftShader
+(which lacks KHR), holds tracer and guides separately, delays real particle
+jobs, and checks that changed camera state draws a new raster preview before
+physical work is allowed. A later 15-test startup/worker/robustness/clearing
+run also passes after restoring the extension-free path and moving guide
+ownership into `CameraPrograms`. `npm run check` passes (54 unit tests).
+
+At 1280 × 720, 32 exact samples per variant, no cloud mass and surface cache
+off, the final separate-program renderer agrees with `3a76045`: maximum
+spatial block differences are 0.0322 combined standard errors in Valley,
+0.0141 in Ground and 0.0041 with the Sun at 59°/−37°. Density diagnostics
+differ by at most 5.96e−8, transmission by 2.98e−7, and cloud diagnostics
+match exactly. Program separation preserves the estimator.
+
+Cold tracer compile is 8.89 s, diagnostic 1.15 s and guides 2.68 s; the
+serial set takes 13.71 s and parallel submission 9.32 s. On the actual app
+with a cold constant and real pointer dragging, the first preview appears
+after 1.56 s and the first traced image after 10.62 s. The 95th percentile
+sent-state-to-preview latency is 17.8 ms, **but one update takes 3.18 s**.
+JavaScript callback instrumentation records no long task above 15 ms in that
+final run: GPU work remains pending during the last compiler stage. The
+earlier successful-log reads explain separate 200 ms JavaScript hitches;
+removing them does not fix the multi-second GPU pause.
+
+An experimental compiler-only context reused its compiled programs on the
+drawing context in 68 ms, but the drawing context still paused 3.16 s while
+the other context compiled. That approach is not in production. **The cold
+preview responsiveness gate remains unmet; do not mark this task complete
+from its early preview or typical latency alone.** Further shader reduction
+may help, but measure an entire cold drag sequence, not just its first frames.
+
+Artifacts: `/tmp/compile03-{final-compare,final-startup-ui,final-compile,correct,saved-browser}.json`;
+`.local/compile-final-compare03.mjs` uses shaders saved in `/tmp/before-compile03`,
+`.local/startup03-ui.mjs` exercises the real app with cache-defeating source
+and continuous pointer dragging, and `.local/compile-registers03.mjs` records
+the route-sharing ablation. `.local/startup03-separate2.mjs` is the rejected
+cross-context probe; it reports both warm-up and cached linking times.

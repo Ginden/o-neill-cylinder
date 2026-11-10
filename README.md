@@ -21,8 +21,12 @@ npm ci
 npm run dev        # then open http://127.0.0.1:5173/
 ```
 
-The first load compiles a large shader: expect about 37 s on an RTX 5070 with a cold driver
-cache. Software rendering works but is slow.
+With a cold driver cache on an RTX 5070, the navigation preview appears in
+about 1.6 s and the first traced image in about 11 s. Programs compile
+asynchronously where supported, with progress shown in the view. A remaining
+driver stall can still freeze the preview for about 3 s during a cold compile.
+Devices without parallel compilation retain first-use compilation; software
+rendering works but is slow.
 
 ## Using the lab
 

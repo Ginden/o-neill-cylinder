@@ -4,6 +4,7 @@ import meter from './shaders/meter.glsl?raw';
 import { SOLAR_ILLUMINANCE } from './solar';
 import { VisualAdaptation } from './vision';
 import { MATERIAL_XYZ } from './color';
+import { compileScene } from './compile';
 
 /** Filters the display only. Radiometric accumulation and light-meter data stay raw.
  * Surface light is demodulated by reflectance; haze is filtered separately. */
@@ -20,6 +21,9 @@ export class DisplayDenoiser {
   resize(width:number,height:number) {
     for (const target of [...this.targets,this.output]) target.setSize(width,height);
     this.material.uniforms.uSize.value.set(width,height);
+  }
+  compile(renderer:THREE.WebGLRenderer) {
+    return Promise.all([this.targets[0],this.output].map(target=>compileScene(renderer,this.scene,this.camera,target)));
   }
   /** `accumulation` holds total radiance and first-collision haze; `guides` holds
    * normal/depth, reflectance/domain and cloud depth. Returns filtered XYZ radiance. */
@@ -53,6 +57,7 @@ export class ExposureMeter {
   readonly adaptation=new VisualAdaptation();
   constructor(geometry:THREE.BufferGeometry) {this.scene.add(new THREE.Mesh(geometry,this.material));}
   invalidate() {this.revision++;}
+  compile(renderer:THREE.WebGLRenderer) {return compileScene(renderer,this.scene,this.camera,this.target);}
   measure(renderer:THREE.WebGLRenderer,image:THREE.Texture) {
     if(this.busy) return;
     this.busy=true;
