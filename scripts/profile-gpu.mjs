@@ -65,11 +65,13 @@ try {
         const constructMs = performance.now() - t;
         habitat.resize(W, H, 'balanced', 1);
         const r = habitat.renderer, gl = r.getContext(), p = habitat.preview;
-        // A changed constant survives translation, unlike a comment or an unused function.
-        const marker = 'const float SECTOR_ANGLE = 2.0943951023931953;';
+        // Change an integer used throughout terrain and object placement. A
+        // small float perturbation has too few distinct float32 values and
+        // can accidentally reuse a previous driver's cached program.
+        const marker = '1664525u';
         const inject = material => {
           if (!material.fragmentShader.includes(marker)) return;
-          material.fragmentShader = material.fragmentShader.replace(marker, `const float SECTOR_ANGLE = ${(2.0943951023931953 + nonce * 1e-7).toFixed(10)};`);
+          material.fragmentShader = material.fragmentShader.replaceAll(marker, `${nonce}u`);
           material.needsUpdate = true;
         };
         const jobs = [
@@ -111,7 +113,7 @@ try {
         habitat.dispose();
         return out;
       }
-      const nonce = 1 + Math.floor(Math.random() * 400);
+      const nonce = (Math.floor(Math.random()*0x7fffffff)|0x01000001)>>>0;
       return [await timings(false, nonce), await timings(true, nonce + 500)];
     }
 

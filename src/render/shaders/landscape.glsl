@@ -251,9 +251,18 @@ float objectCandidate(vec3 p,vec3 d,vec2 cell,bool tree,float limit,out vec4 nor
   return t;
 }
 
-// Exact next angular half-plane or axial slab of a cylindrical ground grid.
+// Index the cell just ahead of a numerically quantized boundary. Without this
+// bias, division can round into the previous cell while its next plane rounds
+// to zero distance, repeatedly advancing only 25 mm on nearly axial rays.
+// The bias stays inside the candidate stencil's empty border margins.
+vec2 objectCell(vec3 p,vec3 d,vec2 g,float spacing) {
+  vec2 motion=sign(vec2(p.x*d.y-p.y*d.x,d.z));
+  return floor((g+motion*vec2(uRadius,uLength)*2e-6)/spacing);
+}
+
+// Next angular half-plane or axial slab after the forward cell's candidates.
 float nextObjectCell(vec3 p,vec3 d,vec2 g,float spacing) {
-  vec2 cell=floor(g/spacing);
+  vec2 cell=objectCell(p,d,g,spacing);
   float cross=p.x*d.y-p.y*d.x,angular=1e20,axial=1e20;
   if (abs(cross)>1e-12) {
     // Work relative to the current angle. Global sin/cos approximation error
@@ -279,9 +288,8 @@ float traceObjects(vec3 p,vec3 d,float limit,bool shadow,out vec4 normalKind,out
   // Even the largest crown is below 29.28 m above its anchor. The global
   // terrain bound includes every anchor; no terrain-slope allowance is needed.
   float inner=max(0.0,uRadius-1.84*uTerrainHeight-0.02928);
-  float a=dot(d.xy,d.xy),b=dot(p.xy,d.xy),disc=b*b-a*(dot(p.xy,p.xy)-inner*inner);
-  float enter=1e20,leave=-1.0;
-  if (a>1e-10 && disc>0.0) {float root=sqrt(disc);enter=max(0.0,(-b-root)/a);leave=(-b+root)/a;}
+  vec2 core=emptyCylinderInterval(p,d,inner,limit);
+  float enter=core.x,leave=core.y;
   vec2 previousTree=vec2(-1e8),previousHouse=vec2(-1e8);
   int previousHouseNeighbours=0;
   float t=0.0,best=limit;
@@ -324,7 +332,7 @@ float traceObjects(vec3 p,vec3 d,float limit,bool shadow,out vec4 normalKind,out
       bool tree=population==0;
       if ((tree ? treeClear : houseClear)>0.001) continue;
       float spacing=tree ? TREE_CELL : HOUSE_CELL;
-      vec2 cell=floor(g/spacing),old=tree ? previousTree : previousHouse;
+      vec2 cell=objectCell(q,d,g,spacing),old=tree ? previousTree : previousHouse;
       int neighbours=tree || r/uRadius<=0.75 ? 9 : 1;
       for (int neighbour=0;neighbour<neighbours;neighbour++) {
         vec2 offset=neighbours==1 ? vec2(0.0) : vec2(neighbour%3-1,neighbour/3-1);

@@ -381,10 +381,14 @@ profile, the axis is at about 798 hPa.
   stopping point as a surface. Increasing that reference budget removes the
   largest before/after differences. At 1280 × 720, 64 exact samples per
   variant, a longer, finer reference agrees with the new Valley estimator
-  within 2.59 combined standard errors in every one of 32 blocks. Ground's
-  image mean differs by 0.0014%, but five blocks still differ significantly,
-  by up to 1.24%; its local comparison remains unresolved. No clouds or
-  surface light cache are used in these comparisons.
+  within 2.58 combined standard errors in every one of 32 blocks; Ground is
+  within 1.26. Mean Y differs by −0.026% and −0.0043%, respectively; mean
+  per-sample block variance differs by −1.27% and −0.81%. The reference uses
+  32,768 steps with finer object stopping. Terrain now has a longer budget,
+  skips empty window intervals, and object cells advance across quantized
+  boundaries. Browser regressions also cover 79 km axial rays and radial
+  rays crossing the axis from a window to opposite land. No clouds or surface
+  light cache are used in these comparisons. Runtime optimization remains open.
 - Ratio and delta tracking reproduce Beer–Lambert transmittance, per
   wavelength (browser tests).
 - Rough water conserves energy and is reciprocal (browser test).
@@ -445,7 +449,7 @@ non-spherical aerosols, measured surface reflectance (BRDFs), glass thickness,
 stars, rain or ice.
 
 **Numerical limits:** cloud-free paths stop after 64 events and cloud paths
-after 1024. Geometry walks have conservative budgets of 320 terrain steps
+after 1024. Geometry walks have conservative budgets of 4096 terrain steps
 and 4096 object steps; very long grazing rays can stop before an actual
 surface. The cloud cache approximates high-order scattering in cloud and
 the surface light cache light bounced twice or more; sunlight that reaches a

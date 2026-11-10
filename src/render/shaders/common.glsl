@@ -63,6 +63,18 @@ float boundaryDistance(vec3 p, vec3 d) {
   return min(side, cap);
 }
 
+// The radial norm is convex along a segment. If both endpoints lie in the
+// empty core, the whole segment is empty, including (nearly) axial rays for
+// which the quadratic's transverse coefficient is too small to divide by.
+vec2 emptyCylinderInterval(vec3 p,vec3 d,float radius,float limit) {
+  vec2 end=p.xy+d.xy*limit;
+  float r2=radius*radius;
+  if (dot(p.xy,p.xy)<r2 && dot(end,end)<r2) return vec2(0.0,limit);
+  float a=dot(d.xy,d.xy),b=dot(p.xy,d.xy),disc=b*b-a*(dot(p.xy,p.xy)-r2);
+  if (a>1e-10 && disc>0.0) {float root=sqrt(disc);return vec2(max(0.0,(-b-root)/a),(-b+root)/a);}
+  return vec2(1e20,-1.0);
+}
+
 float airDensity(vec3 p) {
   float h = (uRadius * uRadius - dot(p.xy, p.xy)) / (2.0 * uRadius);
   float t = uTemperature - uLapse * h;

@@ -123,8 +123,12 @@ proposed fix and how to check it.
   the expected 35–45 ms. The before/after comparison found legacy phantom
   horizon surfaces caused by the old 320-step union march. With a longer,
   finer reference, every Valley block is within 2.59 combined standard errors;
-  Ground's image mean matches to 0.0014%, but five blocks differ by up to
-  1.24%. Runtime and those local differences remain unresolved. Full evidence
+  A 32,768-step reference and corrected grazing traversal now agree within
+  2.58 combined standard errors in every Valley block and 1.26 in Ground;
+  mean per-sample block variance changes by −1.27%/−0.81%. All 57 browser
+  tests pass, followed by 11 focused checks after adding the axis-crossing
+  regression. The longer terrain budget increases cost; runtime remains
+  unresolved. Full evidence
   and reproduction files are in [perf-01](perf-01-trees-and-houses.md#implementation-status-2026-11-10).
 
 Tasks **perf-01, perf-02, perf-03 and perf-04** remain open. The

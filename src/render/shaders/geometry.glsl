@@ -37,13 +37,26 @@ void glassPlate(float cosine,out vec4 reflectance,out vec4 transmittance) {
 // faster than TERRAIN_SLOPE × horizontal travel − vertical climb.
 const float TERRAIN_SLOPE = 1.5;
 
+// Terrain exists only inside land sectors. Cross an intervening window in
+// one step, even when a nearly axial ray stays close to its terrace face.
+float nextLandSector(vec3 p,vec3 d,float phase,float limit) {
+  float cross=p.x*d.y-p.y*d.x;
+  if (abs(cross)<1e-12) return limit;
+  float halfWidth=(1.0-uWindowFraction)*0.5;
+  float edge=cross>0.0 ? ceil(phase+halfWidth)-halfWidth : floor(phase-halfWidth)+halfWidth;
+  float delta=(edge-phase)*SECTOR_ANGLE,s=sin(delta),c=cos(delta);
+  float denominator=c*cross-s*dot(p.xy,d.xy);
+  if (abs(denominator)<1e-12) return limit;
+  float crossing=dot(p.xy,p.xy)*s/denominator;
+  return crossing>=0.0 ? min(crossing,limit) : limit;
+}
+
 float traceTerrain(vec3 p,vec3 d,float boundary) {
   float innerRadius=max(0.0,uRadius-1.84*uTerrainHeight);
-  float a=dot(d.xy,d.xy),b=dot(p.xy,d.xy),disc=b*b-a*(dot(p.xy,p.xy)-innerRadius*innerRadius);
-  float enter=1e20,leave=-1.0;
-  if (a>1e-10 && disc>0.0) {float root=sqrt(disc);enter=max(0.0,(-b-root)/a);leave=(-b+root)/a;}
+  vec2 core=emptyCylinderInterval(p,d,innerRadius,boundary);
+  float enter=core.x,leave=core.y;
   float t=0.0,previous=0.0;
-  for (int i=0;i<320;i++) {
+  for (int i=0;i<4096;i++) {
     if (t>=enter && t<leave-EPS && t<boundary) {previous=t;t=min(leave,boundary);continue;}
     vec3 q=p+d*t;
     float above,sdf=baseDistance(q,above);
@@ -58,6 +71,12 @@ float traceTerrain(vec3 p,vec3 d,float boundary) {
     previous=t;
     float radius=length(q.xy),phase=(atan(q.y,q.x)+PI*0.5)/SECTOR_ANGLE;
     float landDistance=radius*sin(((1.0-uWindowFraction)*0.5-abs(fract(phase+0.5)-0.5))*SECTOR_ANGLE);
+    if (landDistance<-EPS) {
+      // A radial ray changes angle by π across the axis. Stop at the empty
+      // core first, then resume at its far side with the new sector identity.
+      float limit=t<enter ? min(enter-t,boundary-t) : boundary-t;
+      t+=max(EPS*0.5,nextLandSector(q,d,phase,limit));continue;
+    }
     float rise=-dot(d.xy,q.xy)/max(radius,1e-6);
     float approach=max(TERRAIN_SLOPE*sqrt(max(0.0,1.0-rise*rise))-rise,0.1);
     float step=min(boundary-t,max(max(above,0.0)/approach,-landDistance));

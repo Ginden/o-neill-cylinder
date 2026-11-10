@@ -135,9 +135,9 @@ exact samples per variant (real Ground clearing enabled), Valley's largest
 block difference is 2.59 combined standard errors; mean Y is
 0.01936989 versus 0.01936514, and mean per-sample block variance is
 1.6670e−8 versus 1.6476e−8. Ground's mean is 0.01555176 versus 0.01555198
-and variance 1.1859e−8 versus 1.1778e−8, but five blocks still differ by
-4.7–10 standard errors (up to 1.24%). **Resolve those local differences and
-improve runtime before closing this task.** With objects disabled, both image
+and variance 1.1859e−8 versus 1.1778e−8, but at that intermediate checkpoint five blocks differed by
+4.7–10 standard errors (up to 1.24%). The follow-up below resolves those
+local differences; runtime still needs improvement before closing this task. With objects disabled, both image
 means match bit-for-bit in the 32-sample control.
 
 Artifacts: `/tmp/objects01-{full-browser,robustness,compare,noobj,resolved,final-perf,final-compile,final-extra}.json`.
@@ -145,12 +145,57 @@ Artifacts: `/tmp/objects01-{full-browser,robustness,compare,noobj,resolved,final
 saved pre-change shaders in `/tmp/before-objects01`; `.local/objects-gbuffer01.mjs`
 and `.local/objects-reference01.mjs` reproduce the horizon diagnosis.
 
-Possible next experiment (not implemented): bake exact house presence once
-per 30 m lot, replacing repeated `buildingDensity` calls in candidate tests.
-The default has 838 × 800 lots; the maximum supported radius/length needs
-about 11.2 million R8 texels, which fit in a packed 4096² texture. Preserve
-the current land-cover guard and procedural hash/center arithmetic, compare
-every baked bit against an independent procedural probe, and rerun geometry
-and image comparisons. This could remove shader work as well as an inlined
-procedural copy; its benefit has not been measured. Tree-grid storage is much
-larger and should not be inferred from the house-grid estimate.
+## Grazing traversal follow-up (2026-11-10)
+
+Correctness differences are resolved against a finer **32,768-step** old
+reference. At 1280 × 720, 64 exact samples per variant, no cloud mass and
+surface caching disabled:
+
+| View | Reference mean Y | Current mean Y | Largest block difference | Mean block variance, reference/current |
+| --- | --- | --- | --- | --- |
+| Valley | 0.01936989197 | 0.01936482212 | 2.58 combined SE | 1.66702e−8 / 1.64581e−8 |
+| Ground | 0.01555175531 | 0.01555108237 | 1.26 combined SE | 1.18593e−8 / 1.17634e−8 |
+
+Terrain now permits 4,096 steps. Both walkers skip an axial segment whose
+endpoints lie inside their empty cylindrical core. Object-cell indexing uses
+a small forward bias within the candidate stencil's empty border margins.
+Terrain skips window intervals analytically, stopping at the core before a
+possible angle reversal across the axis. Browser regressions cover captured
+Ground grazing rays, 79 km axial core/window rays, the radial axis reversal,
+and quantized grid boundaries across supported radii.
+
+At 32 exact samples, instrumented Ground terrain exhaustion fell from
+0.03830 per pixel/path to 0.00000309, and Valley from 0.002442 to 0.00000085
+(the final axis clipping was added afterward). Object exhaustion was zero.
+These are numerical improvements, **not completion of the performance task**.
+The longer terrain budget raises the measured camera cost: alternating warm
+940 × 800 probes report approximately 109–148 ms, still above the 35–45 ms
+runtime gate. First-draw times in the image-comparison script include shader
+startup and must not be used as steady GPU timings.
+
+Rejected experiments:
+
+- Exact R8 house-presence bake: every bit matched the independent procedural
+  predicate, including 11.2 million maximum-size lots and same-size rebakes.
+  Camera time did not improve (about 75/84 ms in Valley/Ground before the
+  longer terrain budget), so the extra texture and bake were removed.
+- Per-ray local bilinear gradient bounds reduced terrain steps but did not
+  improve measured runtime. The nine-texel runtime implementation was removed.
+- Searching objects before terrain cost 308–408 ms per sample, versus
+  129–146 ms with terrain first, and was removed.
+
+The tracked cold-compile profiler now changes an integer hash multiplier;
+its old small float perturbation had too few distinct float32 values and
+could accidentally reuse a cached driver program.
+
+`npm run check` passes (54 unit tests). All 57 browser tests passed; after
+adding the radial-axis case, the 11 terrain/geometry checks passed again.
+Artifacts: `/tmp/objects01-resolved-window-current.json`,
+`/tmp/exhaustions01-window.json`, `/tmp/window01-perf.json`,
+`/tmp/terrain-window01-full-browser.log`, and
+`/tmp/terrain-window01-axis-browser.log`. The exact image comparison is
+reproduced by `.local/objects-resolved-long01.mjs`.
+
+**This task remains open for runtime optimization.** A possible next experiment
+is an exact maximum reduction of the baked terrain and anchor heights, to
+replace the loose global height bound when skipping the empty core.
