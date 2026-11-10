@@ -1,12 +1,14 @@
 /* global console, document, performance, setTimeout, MessageChannel */
 // Pass-level GPU timings, cold shader compile times and two atlas checks, on a real GPU.
 // Usage (dev server running on 5173, nothing else using the GPU):
-//   node scripts/profile-gpu.mjs compile|perf|extra|correct
+//   node scripts/profile-gpu.mjs compile|perf|cache|extra|correct
+// Add --legacy-cache to compare the original constant cache-path budget.
 // One renderer, banded draws only; each mode runs for well under two minutes.
 import { chromium } from '@playwright/test';
 
 const mode = process.argv[2] ?? 'perf';
-if (!['compile', 'perf', 'extra', 'correct'].includes(mode)) throw new Error(`Unknown mode: ${mode}`);
+const legacyCache = process.argv.includes('--legacy-cache');
+if (!['compile', 'perf', 'cache', 'extra', 'correct'].includes(mode)) throw new Error(`Unknown mode: ${mode}`);
 const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
   args: (process.env.BENCHMARK_GPU_ARGS ?? '').split(' ').filter(Boolean)
@@ -17,7 +19,7 @@ try {
   page.on('console', message => { if (message.type() === 'error') console.error(message.text()); });
   await page.route(/\/(?:src\/main\.ts(?:\?.*)?|@vite\/client)$/, route => route.fulfill({ contentType: 'application/javascript', body: '' }));
   await page.goto(process.env.BENCHMARK_URL ?? 'http://127.0.0.1:5173/');
-  const result = await page.evaluate(async mode => {
+  const result = await page.evaluate(async ({mode,legacyCache}) => {
     const { HabitatRenderer } = await import('/src/render/renderer.ts');
     const { defaults } = await import('/src/settings.ts');
     const { Navigation } = await import('/src/render/navigation.ts');
@@ -27,10 +29,10 @@ try {
     const W = 940, H = 800;
     function requireFields(habitat) {
       const fields = {
-        '': 'renderer preview camera canvas scene screenCamera material cameraPrograms targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets displayScene displayMaterial denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration transportOptics work band bands raySize samples mode resetAccumulation resetSurface',
+        '': 'renderer preview camera canvas scene screenCamera material cameraPrograms targets guideScene guideMaterial guideTarget diffusionScene diffusionMaterial cacheTargets displayScene displayMaterial denoiser exposureMeter surfaceTargets surfaceIndex surfaceSample cacheIteration cacheBudget transportOptics work band bands raySize samples mode resetAccumulation resetSurface resetCache',
         cameraPrograms:'diagnosticMaterial use',
         preview: 'bakeScene bakeCamera terrainMaterial terrain lightMaterial light bakeMesh scene materials prepare invalidate',
-        work: 'record activeWork externalTiming size poll surface', 'work.surface': 'observe',
+        work: 'submit record activeWork externalTiming size poll surface', 'work.surface': 'observe',
         denoiser: 'scene camera material targets', exposureMeter: 'scene camera material target'
       };
       for (const [prefix, names] of Object.entries(fields)) for (const name of names.split(' ')) {
@@ -114,7 +116,14 @@ try {
 
     const settings = { ...defaults, paused: true };
     const habitat = new HabitatRenderer(makeCanvas(), settings);
-        requireFields(habitat);
+    requireFields(habitat);
+    if (legacyCache) {
+      const submit=habitat.work.submit.bind(habitat.work);
+      habitat.work.submit=(kind,pixels,draw)=>submit(kind,pixels,()=>{
+        const budget=habitat.cacheBudget;draw();
+        if (kind==='camera') habitat.cacheBudget=budget+pixels*0.75;
+      });
+    }
     const nav = new Navigation(habitat.camera, habitat.canvas, settings);
     habitat.resize(W, H, settings.quality, 1);
     const gl = habitat.renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
@@ -178,14 +187,26 @@ try {
       habitat.resetAccumulation();
     }
     async function run(label, options = {}) {
-      const { warm = 3, count = 12, tick = () => habitat.work.available ? channelTick() : timerTick() } = options;
+      const { warm = 3, warmCache = 0, count = 12, tick = () => habitat.work.available ? channelTick() : timerTick() } = options;
       configure(options);
+      if (warmCache) habitat.resetCache();
       const guard = performance.now();
-      while (habitat.samples < warm) {
+      while (habitat.samples < warm || habitat.cacheIteration < warmCache) {
         habitat.render(); await tick();
         if (performance.now() - guard > 90000) throw new Error(`warm-up timeout: ${label}`);
       }
       await drain();
+      const warmupMs = performance.now() - guard;
+      const warmupCacheIterations=habitat.cacheIteration,warmupCameraSamples=habitat.samples;
+      // Initial cache priority produces fewer timing observations and leaves
+      // more atlas work. Let those settle before comparing steady throughput.
+      const settleSamples=warmCache ? 32 : 0,settleStart=performance.now();
+      while (habitat.samples<warmupCameraSamples+settleSamples) {
+        habitat.render();await tick();
+        if (performance.now()-guard>90000) throw new Error(`settling timeout: ${label}`);
+      }
+      await drain();
+      const settleMs=performance.now()-settleStart;
       queries = []; habitat.work.externalTiming = true;
       let calls = 0, misses = 0;
       const startSamples = habitat.samples, cacheStart = habitat.cacheIteration, surfaceStart = habitat.surfaceSample, start = performance.now();
@@ -203,51 +224,56 @@ try {
       for (const [tag, ms] of Object.entries(gpu)) per[tag] = +(ms / done).toFixed(2);
       return { label, raySize: habitat.raySize, bands: habitat.bands, samplesPerSecond: +(done / (wall / 1000)).toFixed(2),
         wallMsPerSample: +(wall / done).toFixed(1), gpuMsPerSample: per, gpuBusy: +(total / wall).toFixed(3),
-        renderCalls: calls, fenceMisses: misses, cacheIterations: habitat.cacheIteration - cacheStart, surfaceSamples: habitat.surfaceSample - surfaceStart };
+        renderCalls: calls, fenceMisses: misses, cacheIterations: habitat.cacheIteration - cacheStart, surfaceSamples: habitat.surfaceSample - surfaceStart,
+        ...(warmCache ? { warmupMs: +warmupMs.toFixed(0), warmupCacheIterations, warmupCameraSamples,
+          settleSamples, settleMs: +settleMs.toFixed(0), measurementCacheIteration: cacheStart } : {}) };
     }
 
-    if (mode === 'perf') {
-      const results = [{ gpu: gpuName(gl), timerQueries: !!ext }];
-      results.push(await run('clear valley, bounded pipeline yield'));
-      results.push(await run('clear valley, message-channel yield', { tick: channelTick }));
-      // Time from the first traced band to the first displayed sample after a camera move.
-      {
-        configure();
-        while (habitat.samples < 2) { habitat.render(); await timerTick(); }
-        habitat.camera.position.x += 1e-4;
-        queries = []; habitat.work.externalTiming = true;
-        let pathStart = null, moved = false;
-        const begin = performance.now();
-        while (performance.now() - begin < 30000) {
-          habitat.render(); observeTimings();
-          moved ||= habitat.mode === 'preview';
-          if (moved && habitat.mode === 'path' && pathStart === null) pathStart = performance.now();
-          if (moved && habitat.mode === 'path' && habitat.samples >= 1) break;
-          await timerTick();
+    if (mode === 'perf' || mode === 'cache') {
+      const results = [{ gpu: gpuName(gl), timerQueries: !!ext, legacyCache }];
+      if (mode === 'perf') {
+        results.push(await run('clear valley, bounded pipeline yield'));
+        results.push(await run('clear valley, message-channel yield', { tick: channelTick }));
+        // Time from the first traced band to the first displayed sample after a camera move.
+        {
+          configure();
+          while (habitat.samples < 2) { habitat.render(); await timerTick(); }
+          habitat.camera.position.x += 1e-4;
+          queries = []; habitat.work.externalTiming = true;
+          let pathStart = null, moved = false;
+          const begin = performance.now();
+          while (performance.now() - begin < 30000) {
+            habitat.render(); observeTimings();
+            moved ||= habitat.mode === 'preview';
+            if (moved && habitat.mode === 'path' && pathStart === null) pathStart = performance.now();
+            if (moved && habitat.mode === 'path' && habitat.samples >= 1) break;
+            await timerTick();
+          }
+          const firstMs = performance.now() - pathStart, list = queries;
+          queries = null; habitat.work.externalTiming = false;
+          const gpu = await collect(list);
+          for (const tag of Object.keys(gpu)) gpu[tag] = +gpu[tag].toFixed(1);
+          results.push({ label: 'first sample after a camera move', previewHoldMs: +(pathStart - begin).toFixed(0), firstSampleMs: +firstMs.toFixed(0), gpuMs: gpu });
         }
-        const firstMs = performance.now() - pathStart, list = queries;
-        queries = null; habitat.work.externalTiming = false;
-        const gpu = await collect(list);
-        for (const tag of Object.keys(gpu)) gpu[tag] = +gpu[tag].toFixed(1);
-        results.push({ label: 'first sample after a camera move', previewHoldMs: +(pathStart - begin).toFixed(0), firstSampleMs: +firstMs.toFixed(0), gpuMs: gpu });
+        results.push(await run('clear ground', { view: 'ground' }));
+        results.push(await run('clear overlook', { view: 'overlook' }));
+        results.push(await run('clear axis', { view: 'axis' }));
+        results.push(await run('valley, no trees or houses', { uniforms: { uLandUse: false } }));
+        results.push(await run('ground, no trees or houses', { view: 'ground', uniforms: { uLandUse: false } }));
+        results.push(await run('valley, no atmosphere', { set: { atmosphere: false } }));
+        results.push(await run('valley, exact paths (surface cache off)', { uniforms: { uSurfaceCache: false } }));
+        results.push(await run('valley, night (solar power 0)', { set: { solarPower: 0 } }));
+        results.push(await run('valley, sun 59/-37 with pane routes', { set: { sunAzimuth: 59, sunElevation: -37 } }));
+        const dry = new WeatherSolver({ ...defaults, clouds: true, humidity: 45 }).snapshot();
+        results.push(await run('valley, clouds on but none present', { set: { clouds: true, humidity: 45 }, weather: { ...dry, revision: 11 }, count: 8 }));
       }
-      results.push(await run('clear ground', { view: 'ground' }));
-      results.push(await run('clear overlook', { view: 'overlook' }));
-      results.push(await run('clear axis', { view: 'axis' }));
-      results.push(await run('valley, no trees or houses', { uniforms: { uLandUse: false } }));
-      results.push(await run('ground, no trees or houses', { view: 'ground', uniforms: { uLandUse: false } }));
-      results.push(await run('valley, no atmosphere', { set: { atmosphere: false } }));
-      results.push(await run('valley, exact paths (surface cache off)', { uniforms: { uSurfaceCache: false } }));
-      results.push(await run('valley, night (solar power 0)', { set: { solarPower: 0 } }));
-      results.push(await run('valley, sun 59/-37 with pane routes', { set: { sunAzimuth: 59, sunElevation: -37 } }));
-      const dry = new WeatherSolver({ ...defaults, clouds: true, humidity: 45 }).snapshot();
-      results.push(await run('valley, clouds on but none present', { set: { clouds: true, humidity: 45 }, weather: { ...dry, revision: 11 }, count: 8 }));
       const solver = new WeatherSolver({ ...defaults, clouds: true, humidity: 78 });
       for (let i = 0; i < 200; i++) { solver.step(20); if (i % 20 === 0) await timerTick(); }
       const humid = solver.snapshot();
       results.push({ label: 'humid weather field', seconds: humid.stats.seconds, cloudFraction: humid.stats.cloudFraction });
       results.push(await run('valley, humid afternoon (paused)', { set: { clouds: true, humidity: 78 }, weather: { ...humid, revision: 12 }, warm: 2, count: 4 }));
-      results.push(await run('ground, humid afternoon (paused)', { set: { clouds: true, humidity: 78 }, view: 'ground', warm: 2, count: 4 }));
+      results.push(await run('valley, humid afternoon (paused, after initial cache fill)', { set: { clouds: true, humidity: 78 }, weather: { ...humid, revision: 12 }, warmCache: 192, count: 32 }));
+      if (mode === 'perf') results.push(await run('ground, humid afternoon (paused)', { set: { clouds: true, humidity: 78 }, view: 'ground', warm: 2, count: 4 }));
       habitat.dispose();
       return results;
     }
@@ -392,7 +418,7 @@ try {
     }
     habitat.dispose();
     return out;
-  }, mode);
+  }, {mode,legacyCache});
   console.log(JSON.stringify(result, null, 2));
 } finally {
   await browser.close();

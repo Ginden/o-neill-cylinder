@@ -130,8 +130,21 @@ proposed fix and how to check it.
 Tasks **perf-01, perf-02, perf-03, perf-04 and perf-10** remain open. The
 latest geometry run measures clear GPU busy fractions of 0.76–0.90 and
 humid 0.83–0.84, below perf-04's gate; timing/latency comparisons still need
-to be resolved there. Cache scheduling and convergence-based idling are still
-outstanding.
+to be resolved there. Initial cloud-cache filling now gets priority, but
+reducing paused refreshes failed image-quality comparisons; convergence-based
+idling is still outstanding.
+
+- **perf-02 in progress, not complete:** initial cache filling gets seven
+  times the old path budget, while later refreshes retain the original rate.
+  The profiler adds after-fill measurements, a focused `cache` mode, and
+  `--legacy-cache` for before/after comparisons. An eightfold paused reduction
+  improved throughput from 3.44 to 9.66 samples/s but shifted 128-sample humid
+  image means by 16.9% and extreme-fog means by 126%. Delaying it until cache
+  iteration 512 still shifted fog means by 28.9%, despite identical fields at
+  that iteration. The reduction was rejected. Fixed iteration counts do not
+  establish convergence, and per-pixel variance misses correlated cache noise.
+  [perf-02](perf-02-cloud-cache-schedule.md#implementation-status-2026-11-10)
+  records the experiments and remaining gate.
 
 - **perf-03 in progress, not complete:** the renderer is created before Mie
   tables arrive, compiles programs asynchronously where supported, and keeps

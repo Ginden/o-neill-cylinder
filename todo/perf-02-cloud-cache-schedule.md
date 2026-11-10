@@ -85,3 +85,85 @@ would let the iteration rate fall to zero.
   is worth nothing there; measure a sparse field before trying it.
 - perf-08 (coefficients computed on the render worker), perf-09 (walking
   resets the cache).
+
+## Implementation status (2026-11-10)
+
+**In progress, not complete.** The initial 192 iterations receive 5.25 cache
+paths per camera path instead of 0.75. Each submission still contains only
+one adaptive cache band, and diffusion stays tied to completed iterations.
+After that initial fill, live and paused scenes both retain the original
+0.75 ratio. Reducing the paused ratio to 0.09375 was tested and rejected.
+An iteration count alone did not establish a sufficiently settled field.
+
+The profiler now supports a focused `cache` mode and an after-fill case in
+`perf`, reporting warm-up duration, camera samples used during warm-up,
+cache iterations, pass shares and sample rate. `--legacy-cache` restores the
+original constant path budget for a controlled comparison. For example,
+with the documented real-GPU environment and Vite running:
+
+```
+node scripts/profile-gpu.mjs cache --legacy-cache
+node scripts/profile-gpu.mjs cache
+```
+
+Experiments on the RTX 5070, frozen weather snapshots after 200 solver steps:
+
+- At 940 × 800, the rejected eightfold paused reduction raised sample rate
+  from 3.44 to 9.66/s and lowered cache GPU time from 220.84 to 28.91 ms per
+  camera sample. These are experimental results, **not the retained behavior**.
+  Initial fill took 19.51 versus 19.16 s in this profiler pair; a separate
+  1280 × 720 humid run measured 19.47 versus 16.20 s. Faster filling is
+  workload dependent; the paused throughput gain failed quality validation.
+  A later retained-code pair measured 19.09 versus 23.04 s, so the priority
+  change does **not yet establish a repeatable wall-time improvement**.
+  The profiler now also conditions both schedules for 32 further camera
+  samples before measuring steady throughput, recording that time separately
+  from initial fill; the earlier nine-versus-67 camera samples also left
+  different camera timing feedback and atlas preparation work.
+- At 1280 × 720, with the surface atlas disabled, both cache attachments
+  after exactly 192 iterations were bit-identical between schedules, in both
+  humid air (668 kt of condensate) and extreme fog (1.81 Mt). The solver and
+  the sequence of cache estimates are unchanged by scheduling.
+- Nevertheless, over the following 128 camera samples, reducing refreshes
+  after 192 iterations shifted humid image mean Y from 0.0284802 to
+  0.0332856 (+16.9%) and mean per-pixel variance by 2.99×. Fog mean shifted
+  from 0.0112112 to 0.0253135 (+126%); per-pixel variance changed only 2.3%.
+  Cache reuse therefore correlates errors across pixels and samples; pixel
+  variance alone fails to expose the problem.
+- Delaying the reduction until iteration 512 did not resolve it. The fields
+  again matched bit-for-bit at 512, but fog means over the next 128 camera
+  samples were 0.00354305 versus 0.00456790 (+28.9%), with per-pixel variance
+  only 3.3% higher. Sixteen-sample batch means expose drift, but do not span
+  enough correlation time to certify independent standard errors.
+- The original fog schedule itself changed from mean Y 0.02576 in its first
+  16 post-fill samples to 0.00312 in its last 16 of 128. The existing
+  `CACHE_WARMUP=192` controls damping and bounded image history; it is not
+  evidence of physical convergence. A slower refresh cannot be enabled
+  solely because that counter was reached.
+- The retained warm-up-only change was checked separately at 1280 × 720 in
+  1.81 Mt fog. Starting both camera runs with the same completed 192-iteration
+  field, zero path credit and identical partitions, all 32 block means,
+  block variances and per-pixel variances over 32 samples match exactly.
+  Both runs advance 112 more cache iterations; field differences are zero.
+  `/tmp/cache02-retained-fog.json` records that control.
+
+The retained regression exercises actual GPU draws and fences with a cheap
+transport workload, covering two image sizes and cache partitions. It checks
+warm-up priority without a fixed band count, and preserves the full paused
+refresh rate. Accuracy probes, raw block/batch means and variances are in
+`/tmp/cache02-accuracy-{humid,fog,fog512}.json`, performance experiments in
+`/tmp/cache02-perf-{before,after}.json`; `.local/cache02-accuracy.mjs` and
+`.local/cache02-retained.mjs` contain the controlled render comparisons.
+`npm run check` passes (54 unit tests), as do all eight bundled-Chromium
+scheduler, cloud and walking-cache regressions. The final conditioned timing
+pair is `/tmp/cache02-settled-{legacy,current}.json`.
+
+An uncapped reference probe serializes every path state and RNG into float
+textures and advances paths in 64-event draws. Its one-event versus
+64-event cached-path check passes, but the dense-fog uncapped run was stopped
+before its first reference batch finished. **No new uncapped accuracy result
+is claimed.** `.local/cache02-reference.mjs` preserves this experiment.
+
+Still required: repeatable warm-up speed measurements, a refresh policy that
+handles actual convergence and cache noise rather than a fixed warm-up counter,
+plus temporal-error and exact-path validation of that policy. Keep this task open.

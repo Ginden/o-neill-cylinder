@@ -250,9 +250,13 @@ This is an approximation; the fine angular detail of light scattered more
 than twice in cloud is lost. It agrees with exact renders (see *Accuracy*)
 and makes cloudy scenes about 8× faster per sample.
 
-After a reset (new weather, a changed setting) the cache needs a few hundred
-iterations, 20–40 s on a desktop GPU, to settle; until then clouds look
-blotchy. Walking, looking around and free flight keep both lighting caches.
+After a reset (new weather, a changed setting), tracing prioritizes the first
+192 cache iterations, about 20 s on the tested RTX 5070. This initial fill
+does not guarantee convergence: dense fog can keep changing for hundreds
+more iterations. Paused scenes retain the full refresh rate; reducing it
+after either 192 or 512 iterations prolonged transients and correlated image
+noise in validation. Until settled, clouds can look blotchy. Walking, looking
+around and free flight keep both lighting caches.
 The observer's clearing affects camera paths, including their shadow rays;
 cache and atlas paths see the full landscape. Cached indirect light therefore
 includes objects hidden by the clearing, a small geometric approximation.

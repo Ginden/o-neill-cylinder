@@ -516,7 +516,9 @@ export class HabitatRenderer {
       this.renderer.render(this.scene, this.screenCamera);
       this.renderer.setRenderTarget(null);
       const paths=target.width*(top-bottom);
-      if (cacheActive) this.cacheBudget+=paths*0.75;
+      // Prioritize filling the field. Even after this initial fill, reducing
+      // refreshes prolonged fog transients and correlated the camera samples.
+      if (cacheActive) this.cacheBudget+=paths*(this.cacheIteration<CACHE_WARMUP ? 5.25 : 0.75);
       if (natural && (bounded || this.surfaceHistory<SURFACE_SAMPLES)) this.surfaceBudget+=paths/(this.surfaceSample<SURFACE_FILL ? 8 : 32);
       // Tiny atlas draws share the camera submission, so they cannot consume
       // the second queue slot and finish before the next timer poll. Their
