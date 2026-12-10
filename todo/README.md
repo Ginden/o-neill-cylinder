@@ -1,10 +1,35 @@
 # Performance and correctness tasks
 
+## Open cards from the 2026-12-10 review
+
+Reviewed `278fc3f`. Start with the two failures that prevent the renderer
+from producing another path-traced image. The optics and weather cards include exact
+inputs for reproducing each physical discrepancy.
+
+| Priority | Card | Evidence |
+| --- | --- | --- |
+| High | [fix-05 · Resume after a weather restart](fix-05-weather-restart-between-bands.md) | Revision 2 arrived with band 1 of 3 unfinished, and the worker kept drawing previews. |
+| High | [fix-06 · Restore rendering on browser Back](fix-06-restore-renderer-on-browser-back.md) | Chromium restored the controls with their only render worker terminated. |
+| High | [fix-07 · Recover paired pane reflections](fix-07-missing-pane-reflection-pair.md) | Two visible reflection points with a combined selection weight of 0.606 were both missed. |
+| High | [fix-08 · Handle low-pressure humidity](fix-08-low-pressure-humidity.md) | A supported 23 hPa setting produced 922 m/s winds after two simulated seconds. |
+| Medium | [fix-12 · Limit registry password scope](fix-12-scope-registry-password-to-login.md) | The image workflow gives every build step the raw password used by registry login. |
+| Medium | [fix-09 · Reject shadowed weather mirrors](fix-09-shadowed-weather-mirrors.md) | A weather cell receives 0.577 direct illumination where all four GPU routes are blocked. |
+| Medium | [fix-10 · Keep the Ground camera inside the habitat](fix-10-ground-camera-crosses-axis.md) | After climbing and releasing the keys, the eye alternates between opposite sides of the hull. |
+| Medium | [fix-11 · Meter a stopped image when adaptation is enabled](fix-11-meter-stopped-image-on-adaptation.md) | A 12.54 cd/m² scene used the 1,000 cd/m² default until explicitly metered. |
+| Medium | [perf-11 · Draw static diagnostics once](perf-11-render-static-diagnostics-once.md) | The first and 225th density images matched in every raw component. |
+| Medium | [perf-12 · Reuse lighting geometry during weather reset](perf-12-weather-reset-illumination.md) | A CPU probe reduced median solver construction from 130 ms to 93 ms with identical cell heating. |
+| Low | [fix-13 · Restore fast denoiser coverage](fix-13-render-test-selection.md) | The documented filter and cloud shortcut selects just one depth-guide test. |
+
+The earlier [object traversal](perf-01-trees-and-houses.md),
+[cloud-cache scheduling](perf-02-cloud-cache-schedule.md),
+[shader compilation](perf-03-shader-compile.md) and
+[GPU scheduling](perf-04-gpu-idle-between-bands.md) investigations are also open.
+
+## Progress (2026-11-10)
+
 Findings from a profiling and code-reading pass on 2026-11-10, at commit
 `d4b171c`. Each file is one task with its evidence, the code it concerns, a
 proposed fix and how to check it.
-
-## Progress (2026-11-10)
 
 - **00 complete:** `scripts/profile-gpu.mjs` tracks all four modes, accepts
   the benchmark environment, and checks private fields. Lint and all four
