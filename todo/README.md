@@ -1,5 +1,37 @@
 # Performance and correctness tasks
 
+## Open cards from the 2026-12-12 review
+
+Reviewed `9bac018`. Start with the three cases where the renderer loses
+valid sunlight, sees through a ridge or combines two experiments. The
+browser probes used bundled Chromium 156 with SwiftShader. Timing figures
+in the worker cards measure CPU work and message delivery. The GPU clock
+reset in fix-26 uses the existing simulated driver.
+
+| Priority | Card | Evidence |
+| --- | --- | --- |
+| High | [fix-14 · Keep valid mirror routes](fix-14-valid-mirror-routes.md) | At 28° tilt the shader rejected 11,033 of 16,383 clear solar rays at one receiver. |
+| High | [fix-15 · Stop at the first terrain hit](fix-15-skipped-terrain-ridge.md) | A ray crossed a ridge at 17.9 m and reported a window 1,115 m away. |
+| High | [fix-16 · Match weather to the new settings](fix-16-weather-settings-before-reset.md) | Eleven images used 514 kt of old condensate after a change that should leave the air dry. |
+| Medium | [fix-17 · Include the projected solar disk](fix-17-pane-culling-near-axis.md) | A CPU mask skipped a pane reflection with selection weight 1.461 near the axis. |
+| Medium | [fix-18 · Preserve stationary boundary cells](fix-18-stationary-weather-boundaries.md) | Vapor changed in 1,011 cells with zero wind, evaporation and condensate. |
+| Medium | [fix-19 · Resolve the surface source model](fix-19-weather-surface-sources.md) | At 70% window coverage, 57.7% of the heating weight fell beneath openings. |
+| Medium | [fix-20 · Strafe relative to the camera](fix-20-camera-relative-strafing.md) | D moved 48 m left in Axis view and 48 m backward after a 90° turn. |
+| Medium | [fix-21 · Wait for a drawable image before export](fix-21-save-before-first-frame.md) | Save image produced an empty PNG while the first preview was still compiling. |
+| Medium | [fix-22 · Keep touch drags on the camera](fix-22-touch-camera-drag.md) | The browser canceled a vertical drag after one move and scrolled the page 127 px. |
+| Medium | [fix-24 · Constrain glass audit inputs](fix-24-glass-audit-experiment-input.md) | An exported Air column experiment leaves the audit waiting for an atlas it never fills. |
+| Medium | [fix-26 · Reject incomplete GPU comparisons](fix-26-discarded-comparison-timings.md) | Dropping two timings made a simulated 12 ms sample appear to take 11.625 ms. |
+| Medium | [perf-13 · Coalesce weather configuration changes](perf-13-superseded-weather-configurations.md) | A burst of 24 edits transferred 150 MB of obsolete results. |
+| Medium | [perf-14 · Defer unused droplet tables](perf-14-defer-unused-cloud-tables.md) | Clear daylight requires both tables. In one run the pool finished aerosols at 49 ms and droplets at 219 ms. |
+| Low | [fix-23 · Align the mobile sightline](fix-23-mobile-sightline.md) | At 390 × 844 the marker sat 43 CSS pixels above the measurement center. |
+| Low | [fix-25 · Distinguish published image versions](fix-25-image-version-collisions.md) | Two revisions with different renderer code generate the same version tag. |
+
+Coordinate fix-16 with [fix-05](fix-05-weather-restart-between-bands.md)
+and perf-13. They cover field validity before a reset, interrupted samples
+during a reset, and the cost of obsolete worker requests. Fix-17 concerns
+the decision to search for a reflection. [Fix-07](fix-07-missing-pane-reflection-pair.md)
+covers solutions missed once the search runs.
+
 ## Open cards from the 2026-12-10 review
 
 Reviewed `278fc3f`. Start with the two failures that prevent the renderer
