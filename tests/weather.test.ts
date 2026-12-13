@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isWindow } from '../src/physics';
+import { isWindow, MAX_VAPOR_MIXING_RATIO } from '../src/physics';
 import { defaults, type Settings } from '../src/settings';
 import { WeatherSolver } from '../src/weather/solver';
 
@@ -178,6 +178,22 @@ describe('moist convection solver', () => {
     };
     // Include every angle so the diagonal interpolation corners are covered.
     for (let degrees=0;degrees<360;degrees++) expect(sample(degrees*Math.PI/180)).toBeCloseTo(liquid, 7);
+  });
+  it('keeps low-pressure humid air dilute instead of launching extreme winds', () => {
+    // 78% at 23 hPa and 20 °C once meant 1,454 kg of vapor per kg of air and
+    // a 922 m/s wind after 2 s; at 1013.25 hPa the first step gives 2.33 m/s.
+    const ordinary = new WeatherSolver({ ...defaults, clouds:true, humidity:78 });
+    ordinary.step(2);
+    const solver = new WeatherSolver({ ...defaults, clouds:true, humidity:78, pressure:23 });
+    expect(Math.max(...solver.vapor)).toBeLessThanOrEqual(MAX_VAPOR_MIXING_RATIO);
+    expect(solver.step(2)).toBe(2);
+    expect(solver.step(2)).toBe(2);
+    const { stats } = solver.snapshot();
+    expect(stats.maxWind).toBeLessThan(ordinary.snapshot().stats.maxWind * 1.1);
+    expect(stats.maxTemperatureAnomaly).toBeLessThan(1);
+    // Surface evaporation also stops at the dilute limit.
+    for (let i = 0; i < 20; i++) solver.step(20);
+    expect(Math.max(...solver.vapor)).toBeLessThanOrEqual(MAX_VAPOR_MIXING_RATIO);
   });
   it('keeps vacuum free of water and optical density', () => {
     const solver = new WeatherSolver({ ...defaults,pressure:0 });

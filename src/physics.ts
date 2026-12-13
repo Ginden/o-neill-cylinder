@@ -39,11 +39,42 @@ export function backgroundAt(radialKm: number, s: Settings) {
   return { temperature, pressure, density, altitude: h };
 }
 
-export function saturationMixingRatio(temperature: number, pressure: number): number {
-  if (pressure <= 0) return 0;
+/** Saturation vapor pressure over liquid water (Magnus), in Pa. */
+export function saturationVaporPressure(temperature: number) {
   const celsius = temperature - 273.15;
-  const vaporPressure = 611.2 * Math.exp(17.67 * celsius / (celsius + 243.5));
-  return 0.622 * vaporPressure / Math.max(pressure - vaporPressure, 1);
+  return 611.2 * Math.exp(17.67 * celsius / (celsius + 243.5));
+}
+
+/** Vapor per dry air (kg/kg) at a vapor partial pressure, in Pa. Infinite at
+ * or above the total pressure: water boils and no dry-air mixture exists. */
+export function mixingRatio(vaporPressure: number, pressure: number) {
+  return vaporPressure >= pressure ? Infinity : 0.622 * vaporPressure / (pressure - vaporPressure);
+}
+
+export function saturationMixingRatio(temperature: number, pressure: number): number {
+  return pressure <= 0 ? 0 : mixingRatio(saturationVaporPressure(temperature), pressure);
+}
+
+/** The moist model is dilute: buoyancy is linear in vapor and the background
+ * is dry air. Vapor never exceeds 40 g per kg of dry air (moist Earth air
+ * holds at most about 35). Near boiling, low wall pressure limits humidity. */
+export const MAX_VAPOR_MIXING_RATIO = 0.04;
+
+/** Vapor mixing ratio for a relative humidity (%), applied to the vapor
+ * partial pressure and limited to the dilute range. Also returns the relative
+ * humidity actually used, which falls below the request where it is limited. */
+export function humidAir(temperature: number, pressure: number, humidity: number) {
+  if (pressure <= 0 || humidity <= 0) return { vapor: 0, humidity: 0, limited: false };
+  const saturation = saturationVaporPressure(temperature), requested = saturation * humidity / 100;
+  const limit = MAX_VAPOR_MIXING_RATIO * pressure / (0.622 + MAX_VAPOR_MIXING_RATIO);
+  const vaporPressure = Math.min(requested, limit);
+  return { vapor: mixingRatio(vaporPressure, pressure), humidity: 100 * vaporPressure / saturation, limited: requested > limit };
+}
+
+/** Wall humidity of an experiment's initial weather. */
+export function wallHumidity(s: Settings) {
+  const wall = backgroundAt(s.radius, s);
+  return humidAir(wall.temperature, wall.pressure, s.humidity);
 }
 
 export interface MoistParcel {temperature:number;vapor:number;cloud:number}

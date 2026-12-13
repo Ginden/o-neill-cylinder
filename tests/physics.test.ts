@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { defaults } from '../src/settings';
 import {
   angularVelocity, backgroundAt, boundaryDistance, directIllumination,
-  equilibrate, HEAT_CAPACITY, isWindow, LATENT_HEAT, saturationMixingRatio
+  equilibrate, HEAT_CAPACITY, humidAir, isWindow, LATENT_HEAT, MAX_VAPOR_MIXING_RATIO,
+  saturationMixingRatio, saturationVaporPressure, wallHumidity
 } from '../src/physics';
 
 describe('centrifugal atmosphere', () => {
@@ -59,6 +60,42 @@ describe('moist thermodynamics', () => {
     const result = equilibrate(293.15,0.005,0,101325);
     expect(result.cloud).toBe(0);
     expect(result.temperature).toBeCloseTo(293.15, 5);
+  });
+});
+
+describe('humidity of the initial air', () => {
+  const t = 293.15, saturation = saturationVaporPressure(t);
+  // Vapor partial pressure implied by a mixing ratio of vapor to dry air.
+  const vaporPressure = (q: number, p: number) => q * p / (0.622 + q);
+  it('applies relative humidity to the vapor partial pressure', () => {
+    expect(saturation).toBeCloseTo(2337, 0);
+    for (const pressure of [101325, 50000]) {
+      const air = humidAir(t, pressure, 78);
+      expect(air.limited).toBe(false);
+      expect(air.humidity).toBeCloseTo(78, 10);
+      expect(vaporPressure(air.vapor, pressure) / saturation * 100).toBeCloseTo(78, 8);
+    }
+    // Scaling the saturation mixing ratio instead overstates vapor, and
+    // diverges as the total pressure approaches the vapor pressure.
+    expect(humidAir(t, 101325, 78).vapor).toBeLessThan(saturationMixingRatio(t, 101325) * 0.78);
+  });
+  it('limits humidity to the dilute range on both sides of the boiling pressure', () => {
+    // 23 hPa is below the 23.4 hPa saturation pressure at 20 °C: water boils.
+    expect(saturationMixingRatio(t, 2300)).toBe(Infinity);
+    for (const pressure of [2300, 3000, 30000]) {
+      const air = humidAir(t, pressure, 78);
+      expect(air.limited).toBe(true);
+      expect(air.vapor).toBeCloseTo(MAX_VAPOR_MIXING_RATIO, 12);
+      expect(air.humidity).toBeLessThan(78);
+      expect(vaporPressure(air.vapor, pressure) / saturation * 100).toBeCloseTo(air.humidity, 8);
+    }
+    expect(humidAir(t, 2300, 78).humidity).toBeCloseTo(5.95, 2);
+    expect(wallHumidity({ ...defaults, humidity:78, pressure:23 })).toEqual(humidAir(t, 2300, 78));
+  });
+  it('keeps dry air and vacuum free of vapor', () => {
+    expect(humidAir(t, 101325, 0)).toEqual({ vapor:0, humidity:0, limited:false });
+    expect(wallHumidity({ ...defaults, pressure:0 })).toEqual({ vapor:0, humidity:0, limited:false });
+    expect(wallHumidity({ ...defaults, humidity:78 }).limited).toBe(false);
   });
 });
 

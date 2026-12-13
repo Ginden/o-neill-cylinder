@@ -1,7 +1,7 @@
 import './style.css';
 import { defaults, presets, weatherKeys } from './settings';
 import type { Settings } from './settings';
-import { angularVelocity, backgroundAt, boundaryDistance } from './physics';
+import { angularVelocity, backgroundAt, boundaryDistance, MAX_VAPOR_MIXING_RATIO, wallHumidity } from './physics';
 import { RenderClient } from './render/client';
 import { Navigation } from './render/navigation';
 import { layout } from './ui/layout';
@@ -198,6 +198,9 @@ function start() {
     element('sim-time').textContent = [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v => String(v).padStart(2,'0')).join(':');
     element('achieved-speed').textContent=!settings.paused && renderer.stats.weather.achievedSpeed>0 && renderer.stats.weather.achievedSpeed<settings.timeScale*0.9
       ? `Achieved ${renderer.stats.weather.achievedSpeed.toFixed(0)}× of ${settings.timeScale}× requested` : '';
+    const moisture = wallHumidity(settings);
+    element('humidity-limit').textContent = moisture.limited
+      ? `Limited to ${moisture.humidity.toFixed(1)}% at this wall pressure and temperature: the moist model allows at most ${MAX_VAPOR_MIXING_RATIO*1000} g of vapor per kg of dry air.` : '';
     element('cloud-fraction').textContent = `${(renderer.stats.weather.cloudFraction*100).toFixed(1)}%`;
     element('max-wind').textContent = `${renderer.stats.weather.maxWind.toFixed(1)} m/s`;
     element('cloud-mass').textContent = `${(renderer.stats.weather.cloudMass/1e6).toFixed(1)} kt`;

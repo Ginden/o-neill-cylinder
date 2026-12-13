@@ -38,3 +38,47 @@ saturation adjustment and the settings shown to the user.
   the parcel conservation tests and compare ordinary-pressure cloud and
   wind evolution after correcting the initial water content. [Physics
   tests](../tests/physics.test.ts) and [weather tests](../tests/weather.test.ts).
+
+## Resolution (2026-12-13)
+
+**Domain decision:** the moist model stays dilute. `MAX_VAPOR_MIXING_RATIO` is
+0.04 kg/kg (40 g/kg; the moistest Earth air holds about 35). Relative humidity
+now applies to the vapor partial pressure, `e = RH·eₛ(T)`, `q = 0.622 e/(p − e)`
+(`humidAir`/`wallHumidity` in `src/physics.ts`). Where `q` would exceed the
+limit, including at or above the boiling pressure, the vapor pressure is
+capped at `limit·p/(0.622 + limit)` and the humidity actually used is
+reported. One rule covers:
+
+- initialization: the wall mixing ratio, the seeded ±3% perturbation (clipped
+  at the limit) and the per-cell `baseVapor` buoyancy reference;
+- surface evaporation: its deficit uses `min(q_sat, limit)`;
+- saturation adjustment: `saturationMixingRatio` returns `Infinity` instead of
+  the old 1 Pa-floored 1,454 kg/kg when eₛ ≥ p, so cloud evaporates. Water stays
+  bounded because no source can exceed the limit.
+- the UI: the weather panel shows "Limited to N% at this wall pressure and
+  temperature …" under *Initial wall humidity*.
+
+Verification (unit tests in `tests/physics.test.ts`, `tests/weather.test.ts`):
+
+| Wall pressure (20 °C, 78%) | Humidity used | q (kg/kg) | Peak wind after 2 × `step(2)` |
+| --- | ---: | ---: | ---: |
+| 1013.25 hPa | 78.00% | 0.01139 | 2.33 m/s |
+| 500 hPa | 78.00% | 0.02353 | 2.33 m/s |
+| 300 hPa | 77.57% (limited) | 0.04 | 2.33 m/s |
+| 30 hPa | 7.76% (limited) | 0.04 | 2.33 m/s |
+| 23 hPa (below boiling) | 5.95% (limited) | 0.04 | 2.33 m/s, both steps full 2 s, ΔT 0.19 K |
+
+Previously the 23 hPa case gave 921.67 m/s and a 201 K anomaly. Supported
+mixtures recover the requested humidity from the vapor pressure to 1e-8. Dry
+air and vacuum give zero vapor. The parcel conservation tests pass unchanged.
+After 400 s of evaporation at 23 hPa, vapor stays ≤ 0.04. A browser test
+(`workers.spec.ts`) opens the 23 hPa link, sees "Limited to 5.9% …" in the
+weather panel, and sees the hint clear at 1013.25 hPa.
+
+The correction lowers initial water slightly at ordinary pressure. For
+example, at 78% and 1013.25 hPa q falls from 0.01145 to 0.01139, because the
+old formula scaled the saturation mixing ratio. Seeded Humid afternoon cloud
+mass at 300/900/1,800 s: 553.9/628.7/748.5 kt before, 537.0/609.4/725.5 kt
+after (−3.1%). Peak wind is 2.87 m/s in both. A 30 °C, 78% run gives 660.4 →
+618.9 kt at 900 s, and Small cylinder at 95% gives 5.00 → 4.88 kt. Clear 45%
+air stays cloud-free.

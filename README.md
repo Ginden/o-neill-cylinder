@@ -371,6 +371,16 @@ simulated interval is fully substepped, with no silent substep cap.
   darkness and with zero solar power;
 - saturation adjustment that conserves water and moist static energy.
 
+Initial wall humidity sets the vapor partial pressure, e = RH·eₛ(T), giving the
+mixing ratio 0.622 e/(p − e). The moist model is dilute: buoyancy is linear in
+vapor over a dry-air background. Vapor is therefore limited to 40 g per kg of
+dry air (`MAX_VAPOR_MIXING_RATIO`), above the roughly 35 g/kg of the moistest
+Earth air. The same limit applies to the initial field, the background
+reference and surface evaporation. Where low wall pressure or warm air
+exceeds it, the weather panel reports the humidity actually used. At 20 °C
+and 23 hPa, below the 23.4 hPa boiling pressure, 78% becomes 5.95%. Without
+the limit, that request was 1,454 kg/kg and produced 922 m/s winds.
+
 The pressure solve uses conjugate gradients on a precomputed sparse matrix,
 with symmetric Gauss–Seidel preconditioning and the previous solution as its
 starting point. Its matrix product and dot product share a traversal. The

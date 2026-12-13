@@ -1,7 +1,7 @@
 import type { Settings } from '../settings';
 import {
-  angularVelocity, backgroundAt, directIllumination, EARTH_GRAVITY,
-  equilibrate, HEAT_CAPACITY, isWindow, saturationMixingRatio, seededRandom, sunlightRoutes
+  angularVelocity, backgroundAt, directIllumination, EARTH_GRAVITY, equilibrate, HEAT_CAPACITY,
+  humidAir, isWindow, MAX_VAPOR_MIXING_RATIO, saturationMixingRatio, seededRandom, sunlightRoutes, wallHumidity
 } from '../physics';
 
 export interface WeatherStats {
@@ -58,8 +58,9 @@ export class WeatherSolver {
     this.dy = this.dx;
     this.dz = settings.length * 1000 / this.nz;
     const random = seededRandom(settings.seed);
-    const wall = backgroundAt(settings.radius, settings);
-    const mixedVapor = saturationMixingRatio(wall.temperature, wall.pressure) * settings.humidity / 100;
+    // Relative humidity sets the vapor partial pressure, within the dilute
+    // range of the moist model (the weather panel reports a limited request).
+    const mixedVapor = wallHumidity(settings).vapor;
     // One reset's Sun and mirror geometry serves every cell of the heated layer.
     const routes = sunlightRoutes(settings);
     for (let z = 0; z < this.nz; z++) {
@@ -79,9 +80,9 @@ export class WeatherSolver {
           this.baseT[i] = b.temperature;
           this.baseP[i] = b.pressure;
           this.baseDensity[i] = b.density;
-          this.baseVapor[i] = saturationMixingRatio(b.temperature, b.pressure) * settings.humidity / 100;
+          this.baseVapor[i] = humidAir(b.temperature, b.pressure, settings.humidity).vapor;
           // Mixed water vapor can be supersaturated in cooler central air.
-          this.vapor[i] = settings.pressure > 0 ? mixedVapor * (0.97 + random() * 0.06) : 0;
+          this.vapor[i] = settings.pressure > 0 ? Math.min(MAX_VAPOR_MIXING_RATIO, mixedVapor * (0.97 + random() * 0.06)) : 0;
           this.temperature[i] = (random() - 0.5) * 0.3;
           const nearWall = Math.max(0, 1 - (settings.radius * 1000 - r) / (this.dx * 1.8));
           // Heat and water come from the land strips, never from the panes:
@@ -366,7 +367,8 @@ export class WeatherSolver {
         - (dryLapse - s.lapseRate / 1000) * inwardWind * radialFraction);
       this.temperature[i] *= thermalDamping;
       if (s.pressure > 0) {
-        const deficit = Math.max(0, saturationMixingRatio(this.baseT[i] + this.temperature[i], this.baseP[i]) - this.vapor[i]);
+        const saturation = Math.min(saturationMixingRatio(this.baseT[i] + this.temperature[i], this.baseP[i]), MAX_VAPOR_MIXING_RATIO);
+        const deficit = Math.max(0, saturation - this.vapor[i]);
         this.vapor[i] += Math.min(deficit, s.evaporation * this.surface[i] * dt);
       }
     }

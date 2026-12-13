@@ -61,7 +61,7 @@ export function formatValue(spec: SliderSpec, value: number) {
 function slider(spec: SliderSpec, settings: Settings) {
   return `<div class="control"${spec.clouds ? ' data-clouds' : ''}><label for="${spec.key}">${spec.label}<output id="${spec.key}-value">${formatValue(spec, settings[spec.key])}</output></label>
     <input type="range" id="${spec.key}" min="${spec.logarithmic ? Math.log2(spec.min) : spec.min}" max="${spec.logarithmic ? Math.log2(spec.max) : spec.max}" step="${spec.step}" value="${spec.logarithmic ? Math.log2(settings[spec.key]) : settings[spec.key]}" aria-describedby="${spec.key}-hint" />
-    <p id="${spec.key}-hint" class="hint">${spec.hint ?? ''}</p>${spec.key === 'timeScale' ? '<p class="hint" id="achieved-speed"></p>' : ''}</div>`;
+    <p id="${spec.key}-hint" class="hint">${spec.hint ?? ''}</p>${spec.key === 'timeScale' ? '<p class="hint" id="achieved-speed"></p>' : ''}${spec.key === 'humidity' ? '<p class="hint" id="humidity-limit"></p>' : ''}</div>`;
 }
 
 export function renderControls(settings: Settings) {

@@ -246,3 +246,14 @@ test('shows achieved weather speed when a small habitat cannot reach the request
   expect(achieved).toBeGreaterThan(0);
   expect(achieved).toBeLessThan(540);
 });
+
+test('reports humidity limited by the dilute moist model at low wall pressure', async ({ page }) => {
+  const settings={quality:'fast',clouds:true,paused:true,humidity:78,pressure:23};
+  await page.goto('/?s='+Buffer.from(JSON.stringify(settings)).toString('base64'));
+  await page.getByRole('tab',{name:'weather',exact:true}).click();
+  await page.waitForFunction(()=>/^Limited to 5\.9% /.test(document.querySelector('#humidity-limit')?.textContent ?? ''));
+  await page.getByRole('tab',{name:'habitat',exact:true}).click();
+  await page.locator('#pressure').fill('1013.25');
+  await page.getByRole('tab',{name:'weather',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#humidity-limit')?.textContent==='');
+});
