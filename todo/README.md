@@ -1,61 +1,48 @@
 # Performance and correctness tasks
 
-## Open cards from the 2026-12-12 review
+## Cards from the 2026-12-10 and 2026-12-12 reviews: complete (2026-12-13)
 
-Reviewed `9bac018`. Start with the three cases where the renderer loses
-valid sunlight, sees through a ridge or combines two experiments. The
-browser probes used bundled Chromium 156 with SwiftShader. Timing figures
-in the worker cards measure CPU work and message delivery. The GPU clock
-reset in fix-26 uses the existing simulated driver.
+All cards from the reviews of `278fc3f` and `9bac018` are resolved on `main`.
+Each card ends with a *Resolution (2026-12-13)* section giving its evidence.
+Software-rendered (SwiftShader) browser tests and unit tests check behaviour.
+GPU compile time and steady GPU cost on hardware are still **unmeasured**
+for the shader changes (fix-07, fix-14, fix-15, fix-17): hardware benchmarks
+were deferred, as for perf-01.
 
-| Priority | Card | Evidence |
-| --- | --- | --- |
-| High | [fix-14 · Keep valid mirror routes](fix-14-valid-mirror-routes.md) | At 28° tilt the shader rejected 11,033 of 16,383 clear solar rays at one receiver. |
-| High | [fix-15 · Stop at the first terrain hit](fix-15-skipped-terrain-ridge.md) | A ray crossed a ridge at 17.9 m and reported a window 1,115 m away. |
-| High | [fix-16 · Match weather to the new settings](fix-16-weather-settings-before-reset.md) | Eleven images used 514 kt of old condensate after a change that should leave the air dry. |
-| Medium | [fix-17 · Include the projected solar disk](fix-17-pane-culling-near-axis.md) | A CPU mask skipped a pane reflection with selection weight 1.461 near the axis. |
-| Medium | [fix-18 · Preserve stationary boundary cells](fix-18-stationary-weather-boundaries.md) | Vapor changed in 1,011 cells with zero wind, evaporation and condensate. |
-| Medium | [fix-19 · Resolve the surface source model](fix-19-weather-surface-sources.md) | At 70% window coverage, 57.7% of the heating weight fell beneath openings. |
-| Medium | [fix-20 · Strafe relative to the camera](fix-20-camera-relative-strafing.md) | D moved 48 m left in Axis view and 48 m backward after a 90° turn. |
-| Medium | [fix-21 · Wait for a drawable image before export](fix-21-save-before-first-frame.md) | Save image produced an empty PNG while the first preview was still compiling. |
-| Medium | [fix-22 · Keep touch drags on the camera](fix-22-touch-camera-drag.md) | The browser canceled a vertical drag after one move and scrolled the page 127 px. |
-| Medium | [fix-24 · Constrain glass audit inputs](fix-24-glass-audit-experiment-input.md) | An exported Air column experiment leaves the audit waiting for an atlas it never fills. |
-| Medium | [fix-26 · Reject incomplete GPU comparisons](fix-26-discarded-comparison-timings.md) | Dropping two timings made a simulated 12 ms sample appear to take 11.625 ms. |
-| Medium | [perf-13 · Coalesce weather configuration changes](perf-13-superseded-weather-configurations.md) | A burst of 24 edits transferred 150 MB of obsolete results. |
-| Medium | [perf-14 · Defer unused droplet tables](perf-14-defer-unused-cloud-tables.md) | Clear daylight requires both tables. In one run the pool finished aerosols at 49 ms and droplets at 219 ms. |
-| Low | [fix-23 · Align the mobile sightline](fix-23-mobile-sightline.md) | At 390 × 844 the marker sat 43 CSS pixels above the measurement center. |
-| Low | [fix-25 · Distinguish published image versions](fix-25-image-version-collisions.md) | Two revisions with different renderer code generate the same version tag. |
-
-Coordinate fix-16 with [fix-05](fix-05-weather-restart-between-bands.md)
-and perf-13. They cover field validity before a reset, interrupted samples
-during a reset, and the cost of obsolete worker requests. Fix-17 concerns
-the decision to search for a reflection. [Fix-07](fix-07-missing-pane-reflection-pair.md)
-covers solutions missed once the search runs.
-
-## Open cards from the 2026-12-10 review
-
-Reviewed `278fc3f`. Start with the two failures that prevent the renderer
-from producing another path-traced image. The optics and weather cards include exact
-inputs for reproducing each physical discrepancy.
-
-| Priority | Card | Evidence |
-| --- | --- | --- |
-| High | [fix-05 · Resume after a weather restart](fix-05-weather-restart-between-bands.md) | Revision 2 arrived with band 1 of 3 unfinished, and the worker kept drawing previews. |
-| High | [fix-06 · Restore rendering on browser Back](fix-06-restore-renderer-on-browser-back.md) | Chromium restored the controls with their only render worker terminated. |
-| High | [fix-07 · Recover paired pane reflections](fix-07-missing-pane-reflection-pair.md) | Two visible reflection points with a combined selection weight of 0.606 were both missed. |
-| High | [fix-08 · Handle low-pressure humidity](fix-08-low-pressure-humidity.md) | A supported 23 hPa setting produced 922 m/s winds after two simulated seconds. |
-| Medium | [fix-12 · Limit registry password scope](fix-12-scope-registry-password-to-login.md) | The image workflow gives every build step the raw password used by registry login. |
-| Medium | [fix-09 · Reject shadowed weather mirrors](fix-09-shadowed-weather-mirrors.md) | A weather cell receives 0.577 direct illumination where all four GPU routes are blocked. |
-| Medium | [fix-10 · Keep the Ground camera inside the habitat](fix-10-ground-camera-crosses-axis.md) | After climbing and releasing the keys, the eye alternates between opposite sides of the hull. |
-| Medium | [fix-11 · Meter a stopped image when adaptation is enabled](fix-11-meter-stopped-image-on-adaptation.md) | A 12.54 cd/m² scene used the 1,000 cd/m² default until explicitly metered. |
-| Medium | [perf-11 · Draw static diagnostics once](perf-11-render-static-diagnostics-once.md) | The first and 225th density images matched in every raw component. |
-| Medium | [perf-12 · Reuse lighting geometry during weather reset](perf-12-weather-reset-illumination.md) | A CPU probe reduced median solver construction from 130 ms to 93 ms with identical cell heating. |
-| Low | [fix-13 · Restore fast denoiser coverage](fix-13-render-test-selection.md) | The documented filter and cloud shortcut selects just one depth-guide test. |
+| Card | Resolution |
+| --- | --- |
+| [fix-05 · Resume after a weather restart](fix-05-weather-restart-between-bands.md) | An interrupted sample restarts from band 0 when physical inputs stop matching. |
+| [fix-06 · Restore rendering on browser Back](fix-06-restore-renderer-on-browser-back.md) | A persisted `pagehide` suspends the worker and `pageshow` resumes it; a bfcache browser test covers it. |
+| [fix-07 · Recover paired pane reflections](fix-07-missing-pane-reflection-pair.md) | Exact root isolation for the tan(θ/2) quartic, with no trigonometry. |
+| [fix-08 · Handle low-pressure humidity](fix-08-low-pressure-humidity.md) | Vapour is capped by a saturation mixing ratio of at most 4%; the UI reports the cap. |
+| [fix-09 · Reject shadowed weather mirrors](fix-09-shadowed-weather-mirrors.md) | The CPU checks exterior path visibility, and a test compares it with the GPU routes. |
+| [fix-10 · Keep the Ground camera inside the habitat](fix-10-ground-camera-crosses-axis.md) | Altitude is capped at 95% of the distance from the surface to the axis. |
+| [fix-11 · Meter a stopped image when adaptation is enabled](fix-11-meter-stopped-image-on-adaptation.md) | A stopped image is metered once, with no further tracing. |
+| [fix-12 · Limit registry password scope](fix-12-scope-registry-password-to-login.md) | The secret goes only to the login step. |
+| [fix-13 · Restore fast denoiser coverage](fix-13-render-test-selection.md) | `test:render` selects tests tagged `@render`. |
+| [fix-14 · Keep valid mirror routes](fix-14-valid-mirror-routes.md) | Routes are weighted by the panels they hit. |
+| [fix-15 · Stop at the first terrain hit](fix-15-skipped-terrain-ridge.md) | A height/slope pyramid certifies terrain steps. |
+| [fix-16 · Match weather to the new settings](fix-16-weather-settings-before-reset.md) | Readiness also requires the field's initial-condition key to match. |
+| [fix-17 · Include the projected solar disk](fix-17-pane-culling-near-axis.md) | Panes are culled only when the whole solar disk misses the windows. |
+| [fix-18 · Preserve stationary boundary cells](fix-18-stationary-weather-boundaries.md) | Advection clamps boundary cells correctly. |
+| [fix-19 · Resolve the surface source model](fix-19-weather-surface-sources.md) | Sources come from land only; evaporation continues at night. |
+| [fix-20 · Strafe relative to the camera](fix-20-camera-relative-strafing.md) | Strafing uses `level × up`. |
+| [fix-21 · Wait for a drawable image before export](fix-21-save-before-first-frame.md) | Export waits for `presentable`, and a null blob is rejected. |
+| [fix-22 · Keep touch drags on the camera](fix-22-touch-camera-drag.md) | `touch-action: pinch-zoom` on the scene. |
+| [fix-23 · Align the mobile sightline](fix-23-mobile-sightline.md) | The marker is centred and the mobile caption is compact. |
+| [fix-24 · Constrain glass audit inputs](fix-24-glass-audit-experiment-input.md) | `glassAuditSetup` forces the inputs the audit needs; a guard catches a stalled atlas. |
+| [fix-25 · Distinguish published image versions](fix-25-image-version-collisions.md) | Images get a full-SHA tag. |
+| [fix-26 · Reject incomplete GPU comparisons](fix-26-discarded-comparison-timings.md) | `timeInterval` rejects intervals with discarded or untimed pixels. |
+| [perf-11 · Draw static diagnostics once](perf-11-render-static-diagnostics-once.md) | One complete image is final, with zero readbacks. |
+| [perf-12 · Reuse lighting geometry during weather reset](perf-12-weather-reset-illumination.md) | Sunlight routes are computed once per reset. |
+| [perf-13 · Coalesce weather configuration changes](perf-13-superseded-weather-configurations.md) | At most one request is in flight and pending settings are coalesced; a 24-edit burst gives 2 replies. |
+| [perf-14 · Defer unused droplet tables](perf-14-defer-unused-cloud-tables.md) | Clear air prepares only aerosols: 40 ms against 200 ms with four workers. |
 
 The earlier [object traversal](perf-01-trees-and-houses.md),
 [cloud-cache scheduling](perf-02-cloud-cache-schedule.md),
 [shader compilation](perf-03-shader-compile.md) and
-[GPU scheduling](perf-04-gpu-idle-between-bands.md) investigations are also open.
+[GPU scheduling](perf-04-gpu-idle-between-bands.md) investigations are still
+open; their remaining gates need hardware measurements.
 
 ## Progress (2026-11-10)
 
