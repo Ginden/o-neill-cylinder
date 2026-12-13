@@ -24,3 +24,14 @@ that action.
   job environment should contain only ordinary configuration.
 - On the next authorized image build, verify registry login and image
   publication with the existing tags.
+
+## Resolution (2026-12-13)
+
+Removed `REGISTRY_PASSWORD` from `jobs.build.env` in
+`.github/workflows/image.yaml`; the login step now passes
+`${{ secrets.ADMIN_PACKAGES_RW_TOKEN }}` directly to `docker/login-action`'s
+`password:` input. `REGISTRY_HOST` and `REGISTRY_USERNAME` stay as ordinary job
+env. Verified by `grep -n "REGISTRY_PASSWORD\|secrets" .github/workflows/*`:
+the only match is `image.yaml:41` (the login input); `ci.yml` has none. No
+`.gitea/` copy of the workflow exists. Not yet exercised on a real build: the
+next authorized image build should confirm login and publication.

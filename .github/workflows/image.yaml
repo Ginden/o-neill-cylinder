@@ -15,7 +15,6 @@ jobs:
     env:
       REGISTRY_HOST: oci.wadas.dev
       REGISTRY_USERNAME: ginden
-      REGISTRY_PASSWORD: ${{ secrets.ADMIN_PACKAGES_RW_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -39,7 +38,7 @@ jobs:
         with:
           registry: ${{ env.REGISTRY_HOST }}
           username: ${{ env.REGISTRY_USERNAME }}
-          password: ${{ env.REGISTRY_PASSWORD }}
+          password: ${{ secrets.ADMIN_PACKAGES_RW_TOKEN }}
 
       - name: Extract metadata
         id: meta
