@@ -60,6 +60,57 @@ describe('moist convection solver', () => {
     }
     expect(maximumError).toBeLessThan(1e-9);
   });
+  it('leaves motionless seeded vapor unchanged on every plane regardless of step length', () => {
+    const still = { ...defaults, clouds:true, humidity:45, seed:42, gravity:0, wind:0, lapseRate:0, surfaceHeating:0, evaporation:0 };
+    const edge = (solver:WeatherSolver, i:number) => {
+      const x = i % solver.nx, y = Math.floor(i / solver.nx) % solver.ny, z = Math.floor(i / (solver.nx*solver.ny));
+      return x === solver.nx-1 || y === solver.ny-1 || z === solver.nz-1;
+    };
+    const maximumChange = (solver:WeatherSolver, before:Float32Array) => {
+      let change = 0;
+      for (let i = 0; i < solver.count; i++) if (solver.active[i]) change = Math.max(change, Math.abs(solver.vapor[i] - before[i]) / before[i]);
+      return change;
+    };
+    const probe = new WeatherSolver(still);
+    // Seeded vapor must differ between last-plane cells and their inner neighbours, or mixing would be invisible.
+    let boundarySpread = 0;
+    for (let i = 0; i < probe.count; i++) {
+      if (probe.active[i] && edge(probe, i)) for (const stride of [1, probe.nx, probe.nx*probe.ny]) {
+        if (i >= stride && probe.active[i-stride]) boundarySpread = Math.max(boundarySpread, Math.abs(probe.vapor[i] - probe.vapor[i-stride]));
+      }
+    }
+    expect(boundarySpread).toBeGreaterThan(1e-5);
+    expect(Array.from(probe.cloud).every(value => value === 0)).toBe(true);
+    for (const steps of [[1, 200], [20, 10]]) {
+      const solver = new WeatherSolver(still);
+      const before = Float32Array.from(solver.vapor);
+      for (let i = 0; i < steps[1]; i++) solver.step(steps[0]);
+      expect(Math.max(...solver.u.map(Math.abs), ...solver.v.map(Math.abs), ...solver.w.map(Math.abs))).toBe(0);
+      expect(maximumChange(solver, before)).toBeLessThan(1e-12);
+    }
+  });
+  it('carries a linear profile to the last plane of each axis without leaking its neighbour', () => {
+    for (const axis of [0, 1, 2]) {
+      const solver = new WeatherSolver({ ...defaults, gravity:0, lapseRate:0, evaporation:0, surfaceHeating:0 });
+      const size = [solver.nx, solver.ny, solver.nz][axis];
+      const coordinate = (i:number) => [i % solver.nx, Math.floor(i / solver.nx) % solver.ny, Math.floor(i / (solver.nx*solver.ny))][axis];
+      const profile = (i:number) => 0.001 + 0.0001*coordinate(i);
+      for (let i = 0; i < solver.count; i++) {
+        if (!solver.active[i]) continue;
+        // Negative velocity along the axis backtraces past the last cell centre, where the exact answer is the cell's own value.
+        [solver.u, solver.v, solver.w][axis][i] = -30;
+        solver.vapor[i] = profile(i);solver.cloud[i] = 0;
+      }
+      solver.step(4);
+      let checked = 0;
+      for (let i = 0; i < solver.count; i++) {
+        if (!solver.active[i] || coordinate(i) !== size - 1) continue;
+        expect(Math.abs(solver.vapor[i] - profile(i))).toBeLessThan(1e-8);
+        checked++;
+      }
+      expect(checked).toBeGreaterThan(0);
+    }
+  });
   it('reduces divergence when projecting an arbitrary velocity field', () => {
     const solver = new WeatherSolver({ ...defaults,wind:0,humidity:0 });
     for (let i = 0; i < solver.count; i++) {

@@ -33,3 +33,19 @@ mask and weight normalization at the curved wall.
 - Check a linear profile carried toward each endcap and retain the existing
   moving-profile and masked-wall tests. Compare step cost with the
   [weather benchmark](../scripts/benchmark-weather.mjs).
+
+## Resolution (2026-12-13)
+
+`advect` now clamps backtraces to the last cell centre (`n - 1`) and keeps
+the trilinear stencil in bounds by limiting the lower index to `n - 2`, so
+zero velocity reproduces every value exactly. The mask and weight
+normalization are unchanged; no other interpolation helper used the clamp.
+
+Verification: the seeded motionless scenario (humidity 45%, seed 42) now
+changes no active cell (relative change below 1e-12) after 200 x `step(1)`
+and after 10 x `step(20)`; before the fix one step changed vapor by 1.2%
+relative. A new test carries a linear profile outward along each axis and
+checks the last plane keeps its own value (error was 1.0e-7, now below
+1e-8). `npm run check` and `weather-transport.spec.ts` pass. Weather
+benchmark (CPU, median step): 16.70 -> 16.96 ms at 45% humidity and
+17.61 -> 18.43 ms at 78%; advection 2.24 -> 2.24 ms (run-to-run noise).

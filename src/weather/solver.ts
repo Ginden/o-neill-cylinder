@@ -112,10 +112,11 @@ export class WeatherSolver {
     const { u, v, w, temperature, vapor, cloud } = this;
     const [nextU, nextV, nextW, nextTemperature, nextVapor, nextCloud] = this.scratch;
     for (const i of this.cells) {
-      const x = Math.max(0, Math.min(this.nx - 1.001, i % this.nx - u[i] * dt / this.dx));
-      const y = Math.max(0, Math.min(this.ny - 1.001, Math.floor(i / this.nx) % this.ny - v[i] * dt / this.dy));
-      const z = Math.max(0, Math.min(this.nz - 1.001, Math.floor(i / (this.nx * this.ny)) - w[i] * dt / this.dz));
-      const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+      const x = Math.max(0, Math.min(this.nx - 1, i % this.nx - u[i] * dt / this.dx));
+      const y = Math.max(0, Math.min(this.ny - 1, Math.floor(i / this.nx) % this.ny - v[i] * dt / this.dy));
+      const z = Math.max(0, Math.min(this.nz - 1, Math.floor(i / (this.nx * this.ny)) - w[i] * dt / this.dz));
+      // The lower stencil index stays one short of the last plane, so a backtrace to its centre weights it fully.
+      const ix = Math.min(Math.floor(x), this.nx - 2), iy = Math.min(Math.floor(y), this.ny - 2), iz = Math.min(Math.floor(z), this.nz - 2);
       const fx = x - ix, fy = y - iy, fz = z - iz;
       let sumU = 0, sumV = 0, sumW = 0, sumTemperature = 0, sumVapor = 0, sumCloud = 0, weights = 0;
       // All six fields follow the same backtrace and masked interpolation stencil.
