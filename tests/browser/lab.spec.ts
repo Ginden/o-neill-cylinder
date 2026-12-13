@@ -105,3 +105,63 @@ test('keeps an unlit habitat dark at the same camera exposure',async({page})=>{
   expect(dark.mean).toBeLessThan(1);
   await expect(page.locator('#luminance')).toContainText('cd/m²');
 });
+
+const quickLink = '/?s='+Buffer.from(JSON.stringify({ quality:'fast',clouds:false,paused:true })).toString('base64');
+
+
+test.describe('touch navigation', () => {
+  test.use({ viewport: { width:390,height:844 }, hasTouch: true, isMobile: true });
+
+  /** One-finger gesture through real touch events; the page paints between moves. */
+  async function swipe(page: Page, from: [number,number], to: [number,number], steps: number) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: string, x?: number, y?: number) => cdp.send('Input.dispatchTouchEvent',
+      { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x!, y: y! }] } as never);
+    await touch('touchStart', ...from);
+    for (let i = 1; i <= steps; i++) {
+      await touch('touchMove', from[0]+(to[0]-from[0])*i/steps, from[1]+(to[1]-from[1])*i/steps);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))));
+    }
+    return () => touch('touchEnd');
+  }
+
+  async function watchPointer(page: Page) {
+    await page.locator('#scene').evaluate((canvas: HTMLCanvasElement) => {
+      const log = { moves: 0, cancels: 0, lastY: NaN };
+      (window as unknown as { pointerLog: typeof log }).pointerLog = log;
+      canvas.addEventListener('pointermove', e => { log.moves++; log.lastY = e.clientY; });
+      canvas.addEventListener('pointercancel', () => { log.cancels++; });
+    });
+  }
+  const pointerLog = (page: Page) => page.evaluate(() => (window as unknown as { pointerLog: { moves: number; cancels: number; lastY: number } }).pointerLog);
+
+  for (const [name, to] of [['vertical', [185,218]], ['diagonal', [255,230]]] as const) {
+    test(`a one-finger ${name} drag on the canvas turns the camera and does not scroll`, async ({ page }) => {
+      await page.goto(quickLink);
+      await waitForScene(page);
+      await untilRender(page, { mode:'path' });
+      await watchPointer(page);
+      const before = await page.locator('#sightline').textContent();
+      const end = await swipe(page, [185,350], [to[0],to[1]], 6);
+      const during = await pointerLog(page);
+      expect(during.cancels).toBe(0);
+      expect(during.moves).toBeGreaterThanOrEqual(1);
+      expect(during.lastY).toBeCloseTo(to[1], 0);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await untilRender(page, { mode:'preview' });
+      await end();
+      expect((await pointerLog(page)).cancels).toBe(0);
+      await untilRender(page, { mode:'path', samplesAbove:0 });
+      expect(await page.locator('#sightline').textContent()).not.toBe(before);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    });
+  }
+
+  test('a swipe outside the canvas still scrolls to the settings', async ({ page }) => {
+    await page.goto(quickLink);
+    await waitForScene(page);
+    const end = await swipe(page, [195,780], [195,500], 8);
+    await end();
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(50);
+  });
+});

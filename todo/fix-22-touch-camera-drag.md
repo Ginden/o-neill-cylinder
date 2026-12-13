@@ -30,3 +30,23 @@ settings below the view and keep browser zoom usable.
   should return to a complete physical image.
 - Swipe outside the canvas to reach the controls. Check that a genuine
   cancellation or focus loss releases the camera and mouse drag still works.
+
+## Resolution (2026-12-13)
+
+`#scene` now has `touch-action: pinch-zoom` (`src/style.css`). One-finger
+pans on the canvas belong to the page's pointer events, so `Navigation`
+keeps its pointer to the end of the drag, while two-finger pinch zoom still
+works (`none` would have disabled it). A swipe that starts outside the
+canvas, such as on the settings panel, still scrolls the document.
+
+Verification: three browser tests in `tests/browser/lab.spec.ts` (Chromium
+touch emulation at 390 × 844, real `Input.dispatchTouchEvent` through CDP,
+six moves with a paint between them). The vertical drag (185,350 to
+185,218) and the diagonal drag (to 255,230) record zero `pointercancel`
+events, the last `pointermove` ends at the final y, `window.scrollY` stays
+0, the renderer returns to a `path` image after release and `#sightline`
+differs from its value before the drag. A swipe from (195,780) to
+(195,500) scrolls the document by more than 50 px. Without the CSS change
+both drags fail with one `pointercancel` (expected 0, received 1). Mouse
+drag is covered by `refinement.spec.ts` and `convergence.spec.ts`; blur
+and cancel handling in `Navigation` is unchanged.
