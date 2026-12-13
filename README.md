@@ -360,7 +360,10 @@ simulated interval is fully substepped, with no silent substep cap.
   using matching divergence and gradient operators with closed wall fluxes;
 - buoyancy in the centrifugal gravity field, including vapor and liquid
   water; Coriolis force;
-- heating and evaporation at sunlit ground;
+- heating and evaporation at sunlit ground. Direct sunlight follows the
+  renderer's routes for the Sun's centre (`routeThroughput()` in
+  `src/physics.ts`, `openRoutes` in the shader): a pane, then the exterior path
+  with the hull, endcaps and mirror faces as blockers;
 - saturation adjustment that conserves water and moist static energy.
 
 The pressure solve uses conjugate gradients on a precomputed sparse matrix,

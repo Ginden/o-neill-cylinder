@@ -1,5 +1,5 @@
 import type { Settings } from './settings';
-import { dot, glassPlate, intersectMirror, mirrorGeometry, reflect, sunDirection, windowOpening } from './optics';
+import { dot, exteriorPath, glassPlate, mirrorGeometry, reflect, sunDirection, windowOpening } from './optics';
 
 export const AIR_GAS_CONSTANT = 287.05;
 export const HEAT_CAPACITY = 1005;
@@ -101,29 +101,33 @@ export function boundaryDistance(p: readonly number[], d: readonly number[], rad
   return Math.min(side, cap);
 }
 
+/** Exterior throughput of each sunlight route to p (direct, then one per
+ * mirror), as the renderer's openRoutes decides it for the Sun's centre: the
+ * route leaves through a pane in the sidewall and its exterior path, including
+ * blockers, ends travelling towards the Sun. A mirror route must reflect:
+ * with the Sun in a mirror's plane its reflection is the direct route itself.
+ * Zero for a closed route. */
+export function routeThroughput(p: readonly number[], s: Settings) {
+  const sun = sunDirection(s), panels = s.lightMode === 'mirrors' ? mirrorGeometry(s) : [];
+  return lightDirections(s).map((d, source) => {
+    const t = boundaryDistance(p, d, s.radius, s.length);
+    const opening = [p[0]+d[0]*t, p[1]+d[1]*t, p[2]+d[2]*t];
+    if (!windowOpening(opening, s) || Math.abs(Math.hypot(opening[0], opening[1])-s.radius) > 0.001) return 0;
+    const exterior = exteriorPath(opening.map((v, i) => v+d[i]*2e-4), d, s, panels);
+    return dot(exterior.direction, sun) > 1-1e-9 && (source === 0 || exterior.bounces > 0) ? exterior.weight : 0;
+  });
+}
+
 export function directIllumination(p: readonly number[], s: Settings) {
   let sum = 0;
-  const panels = s.lightMode === 'mirrors' ? mirrorGeometry(s) : [];
-  for (const [source,d] of lightDirections(s).entries()) {
+  const r = Math.hypot(p[0], p[1]);
+  for (const [source, throughput] of routeThroughput(p, s).entries()) {
+    if (throughput <= 0) continue;
+    const d = lightDirections(s)[source];
     const t = boundaryDistance(p, d, s.radius, s.length);
-    const x = p[0] + d[0] * t;
-    const y = p[1] + d[1] * t;
-    const z = p[2] + d[2] * t;
-    if (windowOpening([x,y,z],s)) {
-      const exit = [x+d[0]*1e-4,y+d[1]*1e-4,z+d[2]*1e-4];
-      const hits = panels.map(panel=>intersectMirror(exit,d,panel));
-      let throughput = 1;
-      if (source === 0 && hits.some(Number.isFinite)) continue;
-      if (source > 0) {
-        const index = source-1, panel = panels[index];
-        if (!Number.isFinite(hits[index]) || hits[index]!==Math.min(...hits) || dot(d,panel.normal)<=0) continue;
-        throughput = s.mirrorReflectivity;
-      }
-      const cosine = (x*d[0]+y*d[1])/s.radius;
-      throughput *= glassPlate(cosine,s.windowTransmission).transmission;
-      const r = Math.hypot(p[0], p[1]);
-      sum += throughput*Math.max(0, -(p[0] * d[0] + p[1] * d[1]) / Math.max(r, 0.001));
-    }
+    const cosine = ((p[0]+d[0]*t)*d[0]+(p[1]+d[1]*t)*d[1])/s.radius;
+    sum += throughput*glassPlate(cosine, s.windowTransmission).transmission
+      *Math.max(0, -(p[0]*d[0]+p[1]*d[1])/Math.max(r, 0.001));
   }
   return sum * s.solarPower;
 }

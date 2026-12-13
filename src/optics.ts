@@ -65,6 +65,48 @@ export function intersectMirror(p: readonly number[], d: readonly number[], pane
     ? distance : Infinity;
 }
 
+/** Nearest hit of the closed hull (sidewall within its length, or an endcap
+ * disc) beyond 1 cm, as the renderer's shellHit. */
+export function shellHit(p: readonly number[], d: readonly number[], radius: number, length: number) {
+  const a = d[0]*d[0]+d[1]*d[1], b = p[0]*d[0]+p[1]*d[1], c = p[0]*p[0]+p[1]*p[1]-radius*radius;
+  const disc = b*b-a*c;
+  let t = Infinity;
+  if (a > 1e-12 && disc >= 0) {
+    const root = Math.sqrt(disc), near = (-b-root)/a, far = (-b+root)/a;
+    if (near > 1e-5 && Math.abs(p[2]+d[2]*near) <= length/2) t = near;
+    else if (far > 1e-5 && Math.abs(p[2]+d[2]*far) <= length/2) t = far;
+  }
+  if (Math.abs(d[2]) > 1e-12) for (const z of [-length/2, length/2]) {
+    const cap = (z-p[2])/d[2];
+    if (cap > 1e-5 && Math.hypot(p[0]+d[0]*cap, p[1]+d[1]*cap) <= radius) t = Math.min(t, cap);
+  }
+  return t;
+}
+
+/** Light leaving the hull at p along d, traced through the exterior as the
+ * renderer's exteriorPath does: the hull and a mirror's back face block it, a
+ * mirror's front face reflects it. Returns the throughput, the number of
+ * reflections and the final direction, which reaches the Sun only if it
+ * equals the Sun direction. */
+export function exteriorPath(p: readonly number[], d: readonly number[], s: Settings,
+  panels: ReturnType<typeof mirrorGeometry>) {
+  let weight = 1, q = [...p], direction: Vec3 = [d[0], d[1], d[2]];
+  for (let bounce = 0; bounce < 8; bounce++) {
+    let closest = shellHit(q, direction, s.radius, s.length), panel = -1;
+    panels.forEach((candidate, i) => {
+      const t = intersectMirror(q, direction, candidate);
+      if (t < closest) {closest = t;panel = i;}
+    });
+    if (!Number.isFinite(closest)) return { weight, direction, bounces: bounce };
+    if (panel < 0 || dot(direction, panels[panel].normal) <= 0) return { weight: 0, direction, bounces: bounce };
+    q = q.map((v, i) => v+direction[i]*closest);
+    direction = reflect(direction, panels[panel].normal);
+    q = q.map((v, i) => v+direction[i]*2e-4);
+    weight *= s.mirrorReflectivity;
+  }
+  return { weight: 0, direction, bounces: 8 };
+}
+
 /** Incoherent plane-parallel glass plate, including repeated internal reflection. */
 export function glassPlate(cosine: number,bulkTransmission:number) {
   const c = Math.min(1,Math.abs(cosine));

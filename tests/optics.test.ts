@@ -1,7 +1,7 @@
 import { describe,expect,it } from 'vitest';
 import { defaults } from '../src/settings';
-import { directIllumination } from '../src/physics';
-import { dot,glassPlate,glassReflectance,intersectMirror,mirrorGeometry,paneRouteSources,reflect,sunDirection,windowOpening } from '../src/optics';
+import { boundaryDistance,directIllumination,routeThroughput } from '../src/physics';
+import { dot,exteriorPath,glassPlate,glassReflectance,intersectMirror,mirrorGeometry,paneRouteSources,reflect,shellHit,sunDirection,windowOpening } from '../src/optics';
 import { cloudMajorants } from '../src/render/majorant';
 import { plateReference } from './glass-reference';
 
@@ -27,6 +27,38 @@ describe('explicit solar optics',()=>{
     expect(directIllumination([0,-3.5,0.5],defaults)).toBeGreaterThan(0.6);
     expect(directIllumination([0,-3.5,0.5],{...defaults,mirrorReflectivity:0})).toBe(0);
     expect(directIllumination([0,-3.5,0.5],{...defaults,sunElevation:-90})).toBe(0);
+  });
+  it('blocks a lit mirror whose leg to the Sun crosses the hull',()=>{
+    const s={...defaults,sunAzimuth:0,sunElevation:45},p=[11/6,19/6,-5.75],panels=mirrorGeometry(s);
+    // The route through mirror 3 leaves by a pane and meets that panel's
+    // reflecting face first; the old model accepted it as 0.577 illumination.
+    const d=reflect(sunDirection(s),panels[2].normal),t=boundaryDistance(p,d,s.radius,s.length);
+    const exit=p.map((v,i)=>v+d[i]*(t+1e-4)),hit=intersectMirror(exit,d,panels[2]);
+    expect(windowOpening(p.map((v,i)=>v+d[i]*t),s)).toBe(true);
+    expect(Math.min(...panels.map(panel=>intersectMirror(exit,d,panel)))).toBe(hit);
+    expect(dot(d,panels[2].normal)).toBeGreaterThan(0);
+    // From that panel the ray towards the Sun meets the hull 1.05 km on.
+    expect(shellHit(exit.map((v,i)=>v+d[i]*hit),sunDirection(s),s.radius,s.length)).toBeCloseTo(1.050,3);
+    expect(routeThroughput(p,s)).toEqual([0,0,0,0]);
+    expect(directIllumination(p,s)).toBe(0);
+    // Positive control under the default axial Sun: one open mirror route.
+    expect(routeThroughput([0,-3.5,0.5],defaults)).toEqual([0,0,0.9,0]);
+    expect(directIllumination([0,-3.5,0.5],defaults)).toBeCloseTo(0.74358,5);
+  });
+  it('lets a mirror block from behind and count only routes that reflect',()=>{
+    const panel=mirrorGeometry(defaults)[1],offset=(k:number)=>panel.center.map((v,i)=>v+panel.normal[i]*k);
+    expect(exteriorPath(offset(0.5),panel.normal.map(v=>-v),defaults,[panel])).toMatchObject({weight:0,bounces:0});
+    expect(exteriorPath(offset(-0.5),panel.normal,defaults,[panel]).bounces).toBe(1);
+    // With the Sun in the plane of mirror 2, its "reflection" is the direct
+    // beam; that light is counted once, as without mirrors.
+    const grazing={...defaults,sunAzimuth:90,sunElevation:45};
+    expect(dot(sunDirection(grazing),mirrorGeometry(grazing)[1].normal)).toBeCloseTo(0,12);
+    for (const p of [[0.1859,-0.5799,2.6098],[-1.1026,-2.5561,2.1355]]) {
+      const lit=directIllumination(p,grazing);
+      expect(lit).toBeGreaterThan(0.4);
+      expect(routeThroughput(p,grazing)[2]).toBe(0);
+      expect(lit).toBeCloseTo(directIllumination(p,{...grazing,lightMode:'sun'}),12);
+    }
   });
   it('treats structural rings and window edges as occluders, not cosmetic lines',()=>{
     expect(windowOpening([0,4,0.5],defaults)).toBe(true);
