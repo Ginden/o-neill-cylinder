@@ -51,6 +51,17 @@ try {
     }
     scenes.push({ humidity, stepMs:median(stepMs), cacheRefreshMs:median(cacheMs), projectionMs:median(projectionMs), condensationMs:median(condensationMs), advectionMs:median(advectionMs), pressureProducts:median(pressureProducts), trials:{ stepMs, cacheMs } });
   }
+  // Whole-solver construction (one weather reset), in direct-Sun and Mirrors scenes.
+  const constructors = [];
+  for (const [label, scene] of [['mirrors', {}], ['sun', { lightMode:'sun', sunAzimuth:30, sunElevation:70 }], ['mirrors-tilted', { sunAzimuth:0, sunElevation:45, mirrorTilt:10 }]]) {
+    const settings = { ...defaults, clouds:true, humidity:78, ...scene }, trialsMs = [];
+    for (let trial = 0; trial < 11; trial++) {
+      const start = performance.now();
+      new WeatherSolver(settings);
+      if (trial >= 2) trialsMs.push(performance.now()-start);
+    }
+    constructors.push({ scene:label, medianMs:median(trialsMs), trialsMs });
+  }
   const duration = Number(process.env.BENCHMARK_DURATION ?? 0), longRuns = [];
   const rotationLimits=(process.env.BENCHMARK_ROTATIONS ?? '0.3,0.5,1').split(',').map(Number);
   if (duration > 0) for (const scene of [
@@ -73,7 +84,7 @@ try {
     }
     longRuns.push({scene:scene.label,rotationLimit,steps,computeSpeed:duration/((performance.now()-start)/1000),peakWind,peakDivergence,checkpoints});
   }
-  console.log(JSON.stringify({ longRuns, node:process.version, cpu:cpus()[0].model, source, scenes }, null, 2));
+  console.log(JSON.stringify({ longRuns, node:process.version, cpu:cpus()[0].model, source, constructors, scenes }, null, 2));
 } finally {
   rmSync(compiled, { recursive:true, force:true });
 }

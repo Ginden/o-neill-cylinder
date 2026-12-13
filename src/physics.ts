@@ -1,5 +1,5 @@
 import type { Settings } from './settings';
-import { dot, exteriorPath, glassPlate, mirrorGeometry, reflect, sunDirection, windowOpening } from './optics';
+import { dot, exteriorPath, glassPlate, mirrorGeometry, reflect, sunDirection, windowOpening, type Vec3 } from './optics';
 
 export const AIR_GAS_CONSTANT = 287.05;
 export const HEAT_CAPACITY = 1005;
@@ -86,10 +86,13 @@ export function isWindow(theta: number, fraction: number): boolean {
   return distance > (1 - fraction) * 0.5;
 }
 
-export function lightDirections(s: Settings): [number, number, number][] {
-  const sun = sunDirection(s);
-  return s.lightMode === 'sun' ? [sun] : [sun, ...mirrorGeometry(s).map(panel => reflect(sun,panel.normal))];
+/** Sun and mirror geometry of one experiment: route directions (direct, then
+ * one per mirror) and the panels. Prepare it once to evaluate many points. */
+export function sunlightRoutes(s: Settings) {
+  const sun = sunDirection(s), panels = s.lightMode === 'mirrors' ? mirrorGeometry(s) : [];
+  return { sun, panels, directions: [sun, ...panels.map(panel => reflect(sun, panel.normal))] as Vec3[] };
 }
+export type SunlightRoutes = ReturnType<typeof sunlightRoutes>;
 
 /** Distance from an interior point to the sidewall or sealed endcap, in km. */
 export function boundaryDistance(p: readonly number[], d: readonly number[], radius: number, length: number) {
@@ -107,23 +110,22 @@ export function boundaryDistance(p: readonly number[], d: readonly number[], rad
  * blockers, ends travelling towards the Sun. A mirror route must reflect:
  * with the Sun in a mirror's plane its reflection is the direct route itself.
  * Zero for a closed route. */
-export function routeThroughput(p: readonly number[], s: Settings) {
-  const sun = sunDirection(s), panels = s.lightMode === 'mirrors' ? mirrorGeometry(s) : [];
-  return lightDirections(s).map((d, source) => {
+export function routeThroughput(p: readonly number[], s: Settings, routes: SunlightRoutes = sunlightRoutes(s)) {
+  return routes.directions.map((d, source) => {
     const t = boundaryDistance(p, d, s.radius, s.length);
     const opening = [p[0]+d[0]*t, p[1]+d[1]*t, p[2]+d[2]*t];
     if (!windowOpening(opening, s) || Math.abs(Math.hypot(opening[0], opening[1])-s.radius) > 0.001) return 0;
-    const exterior = exteriorPath(opening.map((v, i) => v+d[i]*2e-4), d, s, panels);
-    return dot(exterior.direction, sun) > 1-1e-9 && (source === 0 || exterior.bounces > 0) ? exterior.weight : 0;
+    const exterior = exteriorPath(opening.map((v, i) => v+d[i]*2e-4), d, s, routes.panels);
+    return dot(exterior.direction, routes.sun) > 1-1e-9 && (source === 0 || exterior.bounces > 0) ? exterior.weight : 0;
   });
 }
 
-export function directIllumination(p: readonly number[], s: Settings) {
+export function directIllumination(p: readonly number[], s: Settings, routes: SunlightRoutes = sunlightRoutes(s)) {
   let sum = 0;
   const r = Math.hypot(p[0], p[1]);
-  for (const [source, throughput] of routeThroughput(p, s).entries()) {
+  for (const [source, throughput] of routeThroughput(p, s, routes).entries()) {
     if (throughput <= 0) continue;
-    const d = lightDirections(s)[source];
+    const d = routes.directions[source];
     const t = boundaryDistance(p, d, s.radius, s.length);
     const cosine = ((p[0]+d[0]*t)*d[0]+(p[1]+d[1]*t)*d[1])/s.radius;
     sum += throughput*glassPlate(cosine, s.windowTransmission).transmission

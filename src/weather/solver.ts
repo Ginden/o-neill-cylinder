@@ -1,7 +1,7 @@
 import type { Settings } from '../settings';
 import {
   angularVelocity, backgroundAt, directIllumination, EARTH_GRAVITY,
-  equilibrate, HEAT_CAPACITY, saturationMixingRatio, seededRandom
+  equilibrate, HEAT_CAPACITY, saturationMixingRatio, seededRandom, sunlightRoutes
 } from '../physics';
 
 export interface WeatherStats {
@@ -34,8 +34,9 @@ export class WeatherSolver {
   readonly baseP = new Float32Array(this.count);
   readonly baseDensity = new Float32Array(this.count);
   private readonly baseVapor = new Float32Array(this.count);
-  private readonly heat = new Float32Array(this.count);
-  private readonly surface = new Float32Array(this.count);
+  /** Surface heating weight (K/s per unit surfaceHeating) and evaporation weight of each cell. */
+  readonly heat = new Float32Array(this.count);
+  readonly surface = new Float32Array(this.count);
   private readonly px = new Float32Array(this.count);
   private readonly py = new Float32Array(this.count);
   private readonly neighbors = new Int32Array(this.count * 6).fill(-1);
@@ -59,6 +60,8 @@ export class WeatherSolver {
     const random = seededRandom(settings.seed);
     const wall = backgroundAt(settings.radius, settings);
     const mixedVapor = saturationMixingRatio(wall.temperature, wall.pressure) * settings.humidity / 100;
+    // One reset's Sun and mirror geometry serves every cell of the heated layer.
+    const routes = sunlightRoutes(settings);
     for (let z = 0; z < this.nz; z++) {
       for (let y = 0; y < this.ny; y++) {
         for (let x = 0; x < this.nx; x++) {
@@ -82,7 +85,7 @@ export class WeatherSolver {
           this.temperature[i] = (random() - 0.5) * 0.3;
           const nearWall = Math.max(0, 1 - (settings.radius * 1000 - r) / (this.dx * 1.8));
           this.surface[i] = nearWall;
-          this.heat[i] = nearWall * directIllumination([px / 1000, py / 1000, pz / 1000], settings)
+          if (nearWall > 0) this.heat[i] = nearWall * directIllumination([px / 1000, py / 1000, pz / 1000], settings, routes)
             * (0.5 + 0.5 * Math.sin(pz / 1100 + Math.atan2(py, px) * 5) ** 2);
           this.w[i] = settings.wind * Math.sin(Math.PI * (z + 0.5) / this.nz) * (1 - nearWall);
         }

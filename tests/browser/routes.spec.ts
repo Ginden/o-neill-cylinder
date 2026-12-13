@@ -1,7 +1,7 @@
 import {openIsolatedPage} from './isolated';
 import { expect,test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { boundaryDistance, lightDirections, routeThroughput, seededRandom } from '../../src/physics';
+import { boundaryDistance, routeThroughput, seededRandom, sunlightRoutes } from '../../src/physics';
 import { dot, intersectMirror, mirrorGeometry, windowOpening } from '../../src/optics';
 import { defaults, type Settings } from '../../src/settings';
 
@@ -58,7 +58,7 @@ test('weather sunlight routes match the renderer’s open routes, including bloc
   // A mirror route whose ray leaves through a pane and meets its panel's
   // reflecting face first: the old weather model accepted every such route.
   const litPanel=(p:number[],s:Settings,source:number)=>{
-    const d=lightDirections(s)[source],t=boundaryDistance(p,d,s.radius,s.length),panels=mirrorGeometry(s);
+    const d=sunlightRoutes(s).directions[source],t=boundaryDistance(p,d,s.radius,s.length),panels=mirrorGeometry(s);
     const exit=p.map((v,i)=>v+d[i]*(t+1e-4)),hits=panels.map(panel=>intersectMirror(exit,d,panel));
     return windowOpening(p.map((v,i)=>v+d[i]*t),s) && hits[source-1]===Math.min(...hits) && Number.isFinite(hits[source-1]) && dot(d,panels[source-1].normal)>0;
   };

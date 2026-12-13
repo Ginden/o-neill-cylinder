@@ -186,3 +186,21 @@ describe('moist convection solver', () => {
     expect(Math.max(...snapshot.data)).toBe(0);
   });
 });
+
+describe('surface forcing', () => {
+  it('rebuilds sunlight geometry for each experiment, with no carry-over between resets', () => {
+    const humid = { ...defaults, clouds:true, humidity:78 };
+    const changed = [{ ...humid, sunAzimuth:0, sunElevation:45, mirrorTilt:10 }, { ...humid, lightMode:'sun' as const, sunAzimuth:30, sunElevation:70 }];
+    const fresh = changed.map(settings => new WeatherSolver(settings).heat);
+    new WeatherSolver(humid);
+    const afterDefault = changed.map(settings => new WeatherSolver(settings).heat);
+    for (const [k, heat] of afterDefault.entries()) {
+      expect(heat).toEqual(fresh[k]);
+      expect(heat.some(v => v > 0)).toBe(true);
+    }
+    // The Sun direction and mirror tilt matter, so equality is not vacuous.
+    expect(fresh[0]).not.toEqual(fresh[1]);
+    expect(new WeatherSolver(humid).heat).not.toEqual(fresh[0]);
+  });
+});
+
