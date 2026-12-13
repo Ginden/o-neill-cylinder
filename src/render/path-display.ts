@@ -47,13 +47,16 @@ export class PathDisplay {
   compile(renderer:THREE.WebGLRenderer) {
     return Promise.all([compileScene(renderer,this.scene,this.camera,null),this.denoiser.compile(renderer),this.meter.compile(renderer)]);
   }
+  /** Adaptation lacks a reading of the current raw image, for example when it
+   * is enabled on a stopped image measured only with fixed exposure, or never. */
+  get needsMeter() {return this.settings.adaptiveExposure && this.settings.diagnostic==='natural' && !this.meter.current;}
   show(renderer:THREE.WebGLRenderer,image:THREE.WebGLRenderTarget,guides:THREE.WebGLRenderTarget,history:number,sample?:number) {
     const natural=this.settings.diagnostic==='natural';
     if (sample!==undefined || this.reconstruct) {
       this.material.uniforms.uImage.value=this.settings.denoise && natural ? this.denoiser.filter(renderer,image,guides,history) : image.textures[0];
       this.reconstruct=false;
     }
-    if (sample!==undefined && this.settings.adaptiveExposure && natural && (sample===1 || sample%8===0)) this.meter.measure(renderer,image.textures[0]);
+    if (sample!==undefined ? this.settings.adaptiveExposure && natural && (sample===1 || sample%8===0) : this.needsMeter) this.meter.measure(renderer,image.textures[0]);
     renderer.setRenderTarget(null);renderer.render(this.scene,this.camera);
     this.shownExposure=this.material.uniforms.uExposure.value;this.dirty=false;
   }

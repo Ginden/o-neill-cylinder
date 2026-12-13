@@ -207,3 +207,54 @@ test('the render worker idles on animation frames and wakes for controls and cam
   expect(await canvas.getAttribute('data-stop-reason')).toBe('');
   expect(errors).toEqual([]);
 });
+
+test('enabling adaptation meters a stopped image once without tracing another sample',async({page})=>{
+  await openIsolatedPage(page);
+  const result=await page.evaluate(async()=>{
+    const rendererModule='/src/render/renderer.ts',settingsModule='/src/settings.ts',solarModule='/src/render/solar.ts';
+    const {HabitatRenderer}=await import(rendererModule),{defaults}=await import(settingsModule),{SOLAR_ILLUMINANCE}=await import(solarModule);
+    const settings={...defaults,paused:true,denoise:false,adaptiveExposure:false,stopWhenConverged:true};
+    const h=new HabitatRenderer(document.createElement('canvas'),settings);h.resize(48,32,'fast',1);
+    h.material.uniforms.uSurfaceCache.value=false;h.surfaceSample=h.surfaceHistory=4096;h.guidesDirty=false;
+    // A uniform, noise-free raw image: Y relative to sunlight, zero variance moments.
+    const uniform=(y:number)=>{h.material.fragmentShader=`layout(location=0) out vec4 a;layout(location=1) out vec4 b;void main(){a=vec4(${y},${y},${y},${y*y});b=vec4(0);}`;h.material.needsUpdate=true;};
+    const tick=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
+    let readbacks=0;const read=h.renderer.readRenderTargetPixelsAsync.bind(h.renderer);
+    h.renderer.readRenderTargetPixelsAsync=(...args:Parameters<typeof read>)=>{if(args[3]===32&&args[4]===32)readbacks++;return read(...args);};
+    const gl=h.renderer.getContext(),pixel=()=>{const p=new Uint8Array(4);gl.readPixels(10,10,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);return p[1];};
+    const meter=h.display.meter;
+    async function stopWithFixedExposure(y:number){
+      uniform(y);h.apply({...settings});h.camera.position.x+=0.01;
+      // The first render sees the moved camera and discards the previous stopped image.
+      do {h.render();await tick();} while(!h.stopReason);
+      while(h.work.size){h.render();await tick();}
+    }
+    async function enableAdaptation(){
+      const stopped={samples:h.samples,reason:h.stopReason,green:pixel(),readbacks};
+      h.apply({...settings,adaptiveExposure:true});
+      while(meter.adaptation.target===null || meter.busy || h.work.size){h.render();await tick();}
+      // Let the display apply the reading, then idle.
+      for(let i=0;i<4;i++){h.render();await tick();}
+      while(h.work.size){h.work.poll();await tick();}
+      const settled=readbacks;
+      for(let i=0;i<16;i++){h.render();await tick();}
+      return {stopped,target:meter.adaptation.target,samples:h.samples,reason:h.stopReason,green:pixel(),readbacks:settled-stopped.readbacks,idleReadbacks:readbacks-settled};
+    }
+    const dim=1e-4;await stopWithFixedExposure(dim);const first=await enableAdaptation();
+    // A different brightness viewed with adaptation disabled must be metered again.
+    const brighter=4e-4;h.apply({...settings});await stopWithFixedExposure(brighter);const second=await enableAdaptation();
+    const error=gl.getError();h.dispose();
+    return {first,second,expected:[dim*SOLAR_ILLUMINANCE,brighter*SOLAR_ILLUMINANCE],error};
+  });
+  expect(result.error).toBe(0);
+  for(const [i,stage] of [result.first,result.second].entries()) {
+    expect(stage.stopped.reason).not.toBeNull();
+    expect(stage.samples).toBe(stage.stopped.samples);
+    expect(stage.reason).toBe(stage.stopped.reason);
+    expect(stage.readbacks).toBe(1);
+    expect(stage.idleReadbacks).toBe(0);
+    expect(stage.target).toBeCloseTo(result.expected[i],2);
+  }
+  // The default 1,000 cd/m² exposure made the dim scene darker than its adapted view.
+  expect(result.first.green).toBeGreaterThan(result.first.stopped.green);
+});

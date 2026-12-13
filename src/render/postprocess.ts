@@ -53,6 +53,7 @@ export class ExposureMeter {
   private readonly camera=new THREE.Camera();
   private busy=false;
   private revision=0;
+  private measuredRevision=-1;
   private disposed=false;
   private sightlineBusy=false;
   private sightlineSample=-1;
@@ -60,6 +61,8 @@ export class ExposureMeter {
   readonly adaptation=new VisualAdaptation();
   constructor(geometry:THREE.BufferGeometry) {this.scene.add(new THREE.Mesh(geometry,this.material));}
   invalidate() {this.revision++;this.sightlineSample=-1;this.sightlineValue=null;}
+  /** A reading of the current raw image has been taken or is in flight. */
+  get current() {return this.measuredRevision===this.revision;}
   sightline(renderer:THREE.WebGLRenderer,image:THREE.WebGLRenderTarget,samples:number) {
     if (this.sightlineBusy || this.sightlineSample===samples) return this.sightlineValue;
     this.sightlineBusy=true;
@@ -75,7 +78,7 @@ export class ExposureMeter {
   measure(renderer:THREE.WebGLRenderer,image:THREE.Texture) {
     if(this.busy) return;
     this.busy=true;
-    const revision=this.revision;
+    const revision=this.revision;this.measuredRevision=revision;
     this.material.uniforms.uImage.value=image;
     renderer.setRenderTarget(this.target);renderer.render(this.scene,this.camera);renderer.setRenderTarget(null);
     const pixels=new Float32Array(32*32*4);

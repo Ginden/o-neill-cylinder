@@ -475,7 +475,8 @@ export class HabitatRenderer {
       return true;
     }
     if (this.stopReason) {
-      if (this.display.dirty) this.work.submit('preview',1,()=>{this.display.show(this.renderer,this.targets[this.targetIndex],this.guideTarget,this.historySamples);this.presentable=true;});
+      // A stopped image is metered once when adaptation needs it (a busy meter retries next frame).
+      if (this.display.dirty || (this.display.needsMeter && this.historySamples>0)) this.work.submit('preview',1,()=>{this.display.show(this.renderer,this.targets[this.targetIndex],this.guideTarget,this.historySamples);this.presentable=true;});
       return false;
     }
     // Budgets count paths, independently of image size and adaptive band size.
