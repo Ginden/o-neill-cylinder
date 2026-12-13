@@ -3,6 +3,7 @@ import type { Settings } from '../settings';
 import { particleOptics,PHASE_TABLE_SIZE,SPECTRAL_BINS } from './mie';
 import { cacheOptics } from './cache';
 import type { CacheOptics } from './cache';
+import { particleKey } from './particles';
 import type { Populations } from './particles';
 
 /** Placeholder textures permit shader compilation before worker tables arrive.
@@ -18,11 +19,15 @@ export class ParticleTextures {
   optics!:CacheOptics;
   get ready() {return this.key===this.installed;}
   apply(settings:Settings,prepared?:Populations|null) {
-    this.key=JSON.stringify([settings.aerosolRadius,settings.cloudRadius]);
+    this.key=particleKey(settings);
     // null is an outstanding worker request; undefined selects serial tables.
     if (this.ready || prepared===null) return;
-    const populations=prepared??[particleOptics(settings.aerosolRadius,0.35,[1.5,0.01]),particleOptics(settings.cloudRadius,0.35,[1.333,1e-9])];
+    const populations:Populations=prepared??[particleOptics(settings.aerosolRadius,0.35,[1.5,0.01]),
+      settings.clouds ? particleOptics(settings.cloudRadius,0.35,[1.333,1e-9]) : null];
     populations.forEach((population,i)=>{
+      // Clear air keeps the bound droplet texture (a placeholder or an earlier
+      // table): the shader samples it only where clouds are drawn.
+      if (!population) return;
       this.textures[i].dispose();
       const texture=new THREE.DataTexture(population.data,PHASE_TABLE_SIZE,SPECTRAL_BINS,THREE.RGBAFormat,THREE.FloatType);
       texture.needsUpdate=true;this.textures[i]=texture;
@@ -30,7 +35,7 @@ export class ParticleTextures {
     this.aerosolScale=1/populations[0].greenExtinction;
     this.aerosolExtinction=populations[0].maximumExtinction/populations[0].greenExtinction;
     this.blueRatio=populations[0].data[6*PHASE_TABLE_SIZE*4+2]/populations[0].greenExtinction;
-    this.cloudAsymmetry=populations[1].greenAsymmetry;
+    if (populations[1]) this.cloudAsymmetry=populations[1].greenAsymmetry;
     this.optics=cacheOptics(populations);this.installed=this.key;
   }
   dispose() {for(const texture of this.textures)texture.dispose();}

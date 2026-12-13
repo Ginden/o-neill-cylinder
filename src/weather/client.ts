@@ -1,5 +1,6 @@
 import type { Settings } from '../settings';
 import { weatherInitialKey } from '../settings';
+import { particleKey } from '../render/particles';
 import type { WeatherStats } from './solver';
 import type { CacheOptics } from '../render/cache';
 import { weatherTransportKey } from './transport';
@@ -71,7 +72,7 @@ export class WeatherClient {
   }
 
   private send(settings:Settings) {
-    const particles=JSON.stringify([settings.aerosolRadius,settings.cloudRadius]);
+    const particles=particleKey(settings);
     this.worker.postMessage({type:'transport',settings:{...settings},revision:this.revision,opticsRevision:this.opticsRevision,
       optics:particles!==this.sentParticles ? this.optics : undefined});
     this.sentParticles=particles;this.pending=null;this.awaiting=true;

@@ -339,3 +339,78 @@ test('restarting weather between camera bands discards the partial sample and in
   if(earlier.length) expect(earlier.at(-1)!.cloudMass).not.toBe(last.cloudMass);
   expect(result.second.stats!.weather.cloudMass).toBe(last.cloudMass);
 });
+
+test('clear air prepares only aerosols; enabling clouds prepares or reuses droplets', async ({ page }) => {
+  await openIsolatedPage(page);
+  const errors = captureErrors(page);
+  const result = await page.evaluate(async () => {
+    const poolModule = '/src/render/particles.ts', mieModule = '/src/render/mie.ts';
+    const { ParticlePool } = await import(poolModule), { particleOptics } = await import(mieModule);
+    // Count the row tasks each population sends to the pool's workers.
+    const posted = [0, 0], send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: { population?: number }, ...rest: unknown[]) {
+      if (message?.population !== undefined) posted[message.population]++;
+      return (send as (...args: unknown[]) => void).call(this, message, ...rest);
+    } as Worker['postMessage'];
+    type Table = { data: Float32Array } | null;
+    const pool = new ParticlePool(3);
+    const request = (aerosol: number, cloud: number | null) => new Promise<{ tables: [Table, Table]; posted: number[]; synchronous: boolean }>(resolve => {
+      const before = [...posted];let returned = false;
+      pool.request(aerosol, cloud, (tables: [Table, Table]) => resolve({ tables, posted: posted.map((count, i) => count - before[i]), synchronous: !returned }));
+      returned = true;
+    });
+    const clear = await request(0.15, null);
+    const cloudy = await request(0.15, 10);
+    const off = await request(0.15, null);
+    const back = await request(0.15, 10);
+    // Rapid size changes while toggling: only the last request is delivered.
+    // Clear air is answered at once from the cached aerosols; 12 µm droplets never are.
+    let stale = 0, clearAgain = 0;
+    pool.request(0.15, 12, () => stale++);
+    pool.request(0.15, null, () => clearAgain++);
+    const latest = await request(0.15, 14);
+    const reference = particleOptics(14, 0.35, [1.333, 1e-9]);
+    let difference = 0;
+    for (let i = 0; i < reference.data.length; i++) difference = Math.max(difference, Math.abs(latest.tables[1]!.data[i] - reference.data[i]));
+    pool.dispose();Worker.prototype.postMessage = send;
+    const summary = (step: typeof clear) => ({ posted: step.posted, droplets: step.tables[1] !== null, synchronous: step.synchronous });
+    return { clear: summary(clear), cloudy: summary(cloudy), off: summary(off), back: { ...summary(back), reused: back.tables[1] === cloudy.tables[1] }, stale, clearAgain, difference };
+  });
+  expect(errors).toEqual([]);
+  // 41 spectral rows in tasks of four rows.
+  expect(result.clear).toEqual({ posted: [11, 0], droplets: false, synchronous: false });
+  expect(result.cloudy).toEqual({ posted: [0, 11], droplets: true, synchronous: false });
+  expect(result.off).toEqual({ posted: [0, 0], droplets: false, synchronous: true });
+  expect(result.back).toEqual({ posted: [0, 0], droplets: true, synchronous: true, reused: true });
+  expect(result.stale).toBe(0);
+  expect(result.clearAgain).toBe(1);
+  expect(result.difference).toBeLessThan(1e-6);
+});
+
+test('clear-air images without droplet tables equal those with them', async ({ page }) => {
+  await openIsolatedPage(page);
+  const result = await page.evaluate(async () => {
+    const rendererModule = '/src/render/renderer.ts', settingsModule = '/src/settings.ts', mieModule = '/src/render/mie.ts';
+    const { HabitatRenderer } = await import(rendererModule), { defaults } = await import(settingsModule), { particleOptics } = await import(mieModule);
+    const settings = { ...defaults, paused: true, clouds: false, denoise: false, adaptiveExposure: false, stopWhenConverged: false };
+    const aerosol = particleOptics(settings.aerosolRadius, 0.35, [1.5, 0.01]), droplets = particleOptics(settings.cloudRadius, 0.35, [1.333, 1e-9]);
+    const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+    async function image(populations: unknown[]) {
+      const h = new HabitatRenderer(document.createElement('canvas'), settings, populations);
+      h.resize(48, 32, 'fast', 1);h.camera.position.set(0.2, -3.8, -8.4);
+      h.material.uniforms.uSurfaceCache.value = false;h.surfaceSample = h.surfaceHistory = 4096;
+      while (h.samples < 3) {h.render();await tick();}
+      const target = h.targets[h.targetIndex], pixels = new Float32Array(target.width * target.height * 4);
+      h.renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels);h.dispose();
+      return pixels;
+    }
+    // A key that differs from the renderer's settings would never become ready.
+    const deferred = await image([aerosol, null]);
+    const full = await image([aerosol, droplets]);
+    let different = 0, lit = 0;
+    for (let i = 0; i < deferred.length; i++) {if (deferred[i] !== full[i]) different++;if (i % 4 === 1 && deferred[i] > 0) lit++;}
+    return { different, lit };
+  });
+  expect(result.lit).toBeGreaterThan(0);
+  expect(result.different).toBe(0);
+});

@@ -84,7 +84,7 @@ test('camera updates draw previews while tracer compilation and particle tables 
         if(holdParticles&&args[0]?.population!==undefined&&args[0]?.start!==undefined){jobs.push([this,args]);return;}
         return particlePost.apply(this,args);
       };
-      globalThis.postMessage=(message,...args)=>send(message.type==='stats'?{...message,probe:{previewDraws,tracerDraws,tracerReady,queued:jobs.length}}:message,...args);
+      globalThis.postMessage=(message,...args)=>send(message.type==='stats'?{...message,probe:{previewDraws,tracerDraws,tracerReady,queued:jobs.length,populations:[...new Set(jobs.map(([,args])=>args[0].population))]}}:message,...args);
       globalThis.addEventListener('message',event=>{
         if(event.data.type==='test-release-shaders'){holdShaders=false;event.stopImmediatePropagation();}
         if(event.data.type==='test-release-guides'){holdGuides=false;event.stopImmediatePropagation();}
@@ -95,7 +95,7 @@ test('camera updates draw previews while tracer compilation and particle tables 
       await import(${JSON.stringify(new URL('/src/render/worker.ts',location.href).href)});
       send({type:'test-ready'});
     `;
-    type Message={type:string;message?:string;stats?:{samples:number;mode:string;preparing:string|null;accumulation:number};probe?:{previewDraws:number;tracerDraws:number;tracerReady:boolean;queued:number}};
+    type Message={type:string;message?:string;stats?:{samples:number;mode:string;preparing:string|null;accumulation:number};probe?:{previewDraws:number;tracerDraws:number;tracerReady:boolean;queued:number;populations:number[]}};
     const url=URL.createObjectURL(new Blob([source],{type:'application/javascript'})),worker=new Worker(url,{type:'module'});
     const history:Message[]=[],waiters:{accept:(message:Message)=>boolean;resolve:(message:Message)=>void;reject:(error:Error)=>void}[]=[];
     let failure:Error|undefined,acks=0;
@@ -127,7 +127,12 @@ test('camera updates draw previews while tracer compilation and particle tables 
       const atmosphere=await next(message=>message.stats?.preparing==='atmosphere'&&message.probe!.previewDraws>guides.probe!.previewDraws);
       worker.postMessage({type:'test-release-particles'});state.interacting=false;worker.postMessage({type:'state',state});
       const finished=await next(message=>message.stats?.mode==='path'&&message.stats.samples>0&&message.stats.preparing===null);
-      return {initial,moved,guides,atmosphere,finished,acks};
+      // Clear air never asked for droplets; enabling clouds prepares them first.
+      const enabled=performance.now();
+      state.settings={...state.settings,clouds:true};worker.postMessage({type:'state',state});
+      const waiting=await next(message=>message.stats?.preparing==='atmosphere'&&message.stats.accumulation>finished.stats!.accumulation);
+      const cloudy=await next(message=>message.stats?.mode==='path'&&message.stats.samples>0&&message.stats.preparing===null&&message.stats.accumulation>finished.stats!.accumulation);
+      return {initial,moved,guides,atmosphere,finished,waiting,cloudy,cloudDelay:performance.now()-enabled,acks};
     } finally {worker.terminate();URL.revokeObjectURL(url);}
   });
   for(const stage of [result.initial,result.moved,result.guides,result.atmosphere]) {
@@ -137,6 +142,10 @@ test('camera updates draw previews while tracer compilation and particle tables 
   }
   expect(result.moved.probe!.previewDraws).toBeGreaterThan(result.initial.probe!.previewDraws);
   expect(result.finished.probe!.tracerDraws).toBeGreaterThan(0);
+  expect(result.atmosphere.probe!.populations).toEqual([0]);
+  expect(result.waiting.stats!.samples).toBe(0);
+  expect(result.cloudy.probe!.tracerDraws).toBeGreaterThan(result.finished.probe!.tracerDraws);
+  await test.info().attach('cloud-delay',{body:String(result.cloudDelay),contentType:'text/plain'});
   expect(result.acks).toBeGreaterThanOrEqual(3);
 });
 

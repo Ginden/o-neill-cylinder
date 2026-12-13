@@ -34,3 +34,35 @@ Reuse an already prepared population when toggling back.
   changes while switching clouds on and off. Extend the [startup](../tests/browser/startup.spec.ts)
   and [particle pool](../tests/browser/workers.spec.ts) checks to cover both
   readiness paths.
+
+## Resolution (2026-12-13)
+
+`particleKey(settings)` names the tables an experiment needs: the droplet
+radius only when clouds are on. The render worker requests droplets only
+then; `ParticlePool.request(aerosol, null)` prepares and awaits only aerosols
+and delivers `[aerosols, null]`. Each population keeps its last complete
+table, so turning clouds off and back on at the same droplet size is answered
+synchronously. `ParticleTextures` keeps the bound droplet texture (placeholder
+or earlier table) for a `null` population, `cacheOptics` gives zero cloud
+coefficients, and the weather client resends particle summaries when the key
+changes. The shared shader and bindings are unchanged; the shader reads cloud
+optics only where `uClouds` is set.
+
+Measurements (bundled Chromium, Ryzen 9 5950X, SwiftShader, three fresh pools
+each, `.local/pool-timing.mjs`): four workers 40–46 ms for clear air against
+200–203 ms with droplets; one worker 82–84 ms against 736–742 ms. That is CPU
+work removed from clear-air startup; whether it shortens time to the first
+physical image depends on shader compilation, which dominates and overlaps
+it (not measured on hardware). Enabling clouds in the startup harness reached
+a traced cloudy image 399 ms after the state was sent, including the droplet
+table and weather reconfiguration.
+
+Browser tests: the pool sends 11 aerosol tasks and no droplet tasks for clear
+air, 11 droplet tasks when clouds are enabled, none when toggling off and back
+(the same table object is reused), and after rapid 12 µm → clear → 14 µm
+requests delivers only the 14 µm table, equal to serial generation within 1e-6.
+A clear-air renderer given `[aerosols, null]` produces raw images bit-identical
+to one given both tables (3 samples, 48 × 32). The startup harness holds only
+aerosol jobs in clear air, then on enabling clouds waits in “atmosphere” with
+no sample and traces cloudy samples once droplets arrive. Initially cloudy
+experiments are exercised by the worker restart test (Humid afternoon).

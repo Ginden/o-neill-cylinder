@@ -22,6 +22,8 @@ npm run dev        # then open http://127.0.0.1:5173/
 ```
 
 The navigation preview appears while shaders and particle tables prepare.
+Clear air prepares only the aerosol table; the droplet table is prepared when
+clouds are first enabled (about 0.2 s with four workers) and kept for later.
 Programs compile asynchronously where supported, with progress shown in the
 view. Cold compilation can still cause a multi-second driver pause; startup
 and image-quality measurements for the new object-height pyramid are pending.

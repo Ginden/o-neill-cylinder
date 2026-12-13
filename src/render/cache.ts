@@ -70,13 +70,16 @@ export interface CacheOptics {
   aerosol:OpticalNode[];cloud:OpticalNode[];
   aerosolGreenExtinction:number;cloudMaximumExtinction:number;
 }
-export function cacheOptics(populations:[ParticleOptics,ParticleOptics]):CacheOptics {
+/** Without clouds the droplet population is not prepared; its coefficients are
+ * then zero (the shader reads cloud optics only where clouds are drawn). */
+export function cacheOptics(populations:readonly [ParticleOptics,ParticleOptics|null]):CacheOptics {
   const nodes=(optics:ParticleOptics)=>CACHE_WAVELENGTHS.map(lambda=>{
     const bin=(lambda-380)/10;
     return {extinction:optics.data[bin*PHASE_TABLE_SIZE*4+2],scattering:optics.data[bin*PHASE_TABLE_SIZE*4+3],g:asymmetry(optics.data,bin)};
   });
-  return {aerosol:nodes(populations[0]),cloud:nodes(populations[1]),
-    aerosolGreenExtinction:populations[0].greenExtinction,cloudMaximumExtinction:populations[1].maximumExtinction};
+  const cloud=populations[1];
+  return {aerosol:nodes(populations[0]),cloud:cloud ? nodes(cloud) : CACHE_WAVELENGTHS.map(()=>({extinction:0,scattering:0,g:0})),
+    aerosolGreenExtinction:populations[0].greenExtinction,cloudMaximumExtinction:cloud?.maximumExtinction ?? 0};
 }
 
 /** Per-cell diffusion coefficient D = 1/(3σ_tr) (km) and absorption σ_a (1/km)

@@ -1,5 +1,6 @@
 import { HabitatRenderer } from './renderer';
 import { ParticlePool } from './particles';
+import { particleKey } from './particles';
 import type { Populations } from './particles';
 import { cacheOptics } from './cache';
 import type { CacheOptics } from './cache';
@@ -82,11 +83,12 @@ function configureWeather() {
 function updateState(next: RenderState) {
   state = next;
   if (state.resetWeather) weather.reset(state.settings);
-  const key = JSON.stringify([state.settings.aerosolRadius, state.settings.cloudRadius]);
+  // Clear air needs no droplet table; enabling clouds requests it (or reuses it).
+  const key = particleKey(state.settings);
   if (key !== particleState) {
     particleState = key;
     populations = undefined;transportOptics=undefined;
-    particles.request(state.settings.aerosolRadius, state.settings.cloudRadius, result => {
+    particles.request(state.settings.aerosolRadius, state.settings.clouds ? state.settings.cloudRadius : null, result => {
       populations = result;transportOptics=cacheOptics(result);
       try { configureWeather();applyState(); } catch (error) { fail(error); }
     });
