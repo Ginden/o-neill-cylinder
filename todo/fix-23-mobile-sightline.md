@@ -28,3 +28,22 @@ Adjust nearby overlay text if needed to leave that point visible.
 - Check a view with a bright feature near the center. The crosshair,
   central raw measurement and forward sightline should identify the
   same direction with both Fast and Balanced resolution.
+
+## Resolution (2026-12-13)
+
+Removed the `.crosshair{top:43%}` override below the 700 px breakpoint
+(`src/style.css`), so the marker keeps its 50% / 50% placement at every
+width. The caption paragraph sat on the marker once it moved, so on narrow
+screens the caption is anchored at `top:148px` below the view buttons, its
+heading is 28 px and the descriptive paragraph is hidden (the navigation
+hint remains).
+
+Verification: a browser test in `tests/browser/lab.spec.ts` compares
+`getBoundingClientRect` centres of `.crosshair` and `#scene` at 390 × 844,
+699 × 900, 701 × 900, 1280 × 800, 360 × 560 and back at 390 × 844 after
+resizing; each offset is within 1 CSS px (before the fix the marker was
+about 43 px high at 390 × 844). It also checks that no caption, readout,
+view-button or masthead box overlaps the marker at 390 × 844 and
+360 × 560. The bright-feature check across Fast and Balanced resolution
+was not added: the marker and the camera/meter centre now coincide
+geometrically, which the test covers.

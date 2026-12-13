@@ -108,6 +108,39 @@ test('keeps an unlit habitat dark at the same camera exposure',async({page})=>{
 
 const quickLink = '/?s='+Buffer.from(JSON.stringify({ quality:'fast',clouds:false,paused:true })).toString('base64');
 
+/** Centre-to-centre offset of the marker from the canvas, in CSS pixels. */
+function crosshairOffset(page: Page) {
+  return page.evaluate(() => {
+    const centre = (element: Element) => { const r = element.getBoundingClientRect(); return { x: r.left+r.width/2, y: r.top+r.height/2 }; };
+    const marker = centre(document.querySelector('.crosshair')!), canvas = centre(document.querySelector('#scene')!);
+    return { dx: marker.x-canvas.x, dy: marker.y-canvas.y };
+  });
+}
+
+test('keeps the crosshair on the sightline the camera and luminance meter measure', async ({ page }) => {
+  await page.setViewportSize({ width:390,height:844 });
+  await page.goto(quickLink);
+  await waitForScene(page);
+  const sizes = [[390,844],[699,900],[701,900],[1280,800],[360,560],[390,844]];
+  for (const [width,height] of sizes) {
+    await page.setViewportSize({ width,height });
+    const { dx,dy } = await crosshairOffset(page);
+    expect(Math.abs(dx),`${width}x${height} horizontal`).toBeLessThanOrEqual(1);
+    expect(Math.abs(dy),`${width}x${height} vertical`).toBeLessThanOrEqual(1);
+  }
+  // The caption must not cover the marker on the phone layouts.
+  for (const [width,height] of [[390,844],[360,560]]) {
+    await page.setViewportSize({ width,height });
+    const overlaps = await page.evaluate(() => {
+      const m = document.querySelector('.crosshair')!.getBoundingClientRect();
+      return [...document.querySelectorAll('.scene-caption > *, .scene-readouts, .view-tools, .masthead')].filter(element => {
+        const r = element.getBoundingClientRect();
+        return r.width>0 && r.left<m.right && r.right>m.left && r.top<m.bottom && r.bottom>m.top;
+      }).map(element => element.className || element.tagName);
+    });
+    expect(overlaps,`${width}x${height} overlays on the marker`).toEqual([]);
+  }
+});
 
 test.describe('touch navigation', () => {
   test.use({ viewport: { width:390,height:844 }, hasTouch: true, isMobile: true });
