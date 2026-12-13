@@ -18,16 +18,18 @@ try {
   page.on('console',message=>{if(message.type()==='error') console.error(message.text());});
   await page.route(/\/(?:src\/main\.ts(?:\?.*)?|@vite\/client)$/,route=>route.fulfill({contentType:'application/javascript',body:''}));
   await page.goto(process.env.AUDIT_URL??'http://127.0.0.1:5173');
-  await page.evaluate(async(config)=>{
-    const {HabitatRenderer}=await import('/src/render/renderer.ts'),{defaults}=await import('/src/settings.ts');
-    const {surfaceHeight,terrainAtlasSize}=await import('/src/terrain.ts');
+  const setup=await page.evaluate(async(config)=>{
+    const {glassAuditSetup}=await import('/src/glass-audit.ts'),{surfaceHeight,terrainAtlasSize}=await import('/src/terrain.ts');
+    // Rejects malformed input before any renderer exists; keeps physical settings only.
+    const {settings,camera}=glassAuditSetup(config.settings);
+    const angle=-59*Math.PI/180,radius=settings.radius-surfaceHeight(angle,camera.z,settings,terrainAtlasSize(settings))-0.03;
+    if(!(radius>0.05) || Math.abs(camera.z)>settings.length/2-0.05) throw new Error(`The audit camera does not fit: radius ${radius} km, z ${camera.z} km`);
+    const {HabitatRenderer}=await import('/src/render/renderer.ts');
     const canvas=document.createElement('canvas');document.body.replaceChildren(canvas);
-    const settings={...defaults,...config.settings,clouds:false,paused:true,stopWhenConverged:false,denoise:false,adaptiveExposure:false,exposure:4};
     const habitat=new HabitatRenderer(canvas,settings);
-    habitat.resize(config.width,config.height,'high',1);
-    const angle=-59*Math.PI/180,radius=settings.radius-surfaceHeight(angle,-6.2,settings,terrainAtlasSize(settings))-0.03;
+    habitat.resize(config.width,config.height,settings.quality,1);
     const radial=[Math.cos(angle),Math.sin(angle),0],tangent=[-radial[1],radial[0],0];
-    habitat.camera.position.set(radius*radial[0],radius*radial[1],-6.2);
+    habitat.camera.position.set(radius*radial[0],radius*radial[1],camera.z);
     habitat.camera.up.set(-radial[0],-radial[1],0);
     habitat.camera.lookAt(habitat.camera.position.clone().add({x:tangent[0]*0.9-radial[0]*0.25,y:tangent[1]*0.9-radial[1]*0.25,z:0.45}));
     habitat.camera.updateMatrixWorld();
@@ -53,19 +55,29 @@ try {
       .replace('const float REFLECTION_CHANCE=0.85;',`if (uAuditMode==2 && s.order==0) reflectance=vec4(0.0);
         const float REFLECTION_CHANCE=0.85;`);
     habitat.material.needsUpdate=true;
-    globalThis.glassAudit={habitat,canvas,settings,config};
+    globalThis.glassAudit={habitat,canvas,settings,config,cameraRule:camera.rule};
+    return {settings,camera};
   },config);
+  console.log(`Audit camera at z = ${setup.camera.z.toFixed(3)} km (${setup.camera.rule})`);
   const variants=[];
   for (const [name,mode,cached] of [['corrected',0,false],['legacy',1,false],['no-camera-reflection',2,false],['cached',0,true]]) {
     console.log(`Rendering ${name} (${config.samples} samples at ${config.width}×${config.height}${cached ? ', after 256 atlas samples' : ''})`);
     const result=await page.evaluate(async({mode,cached})=>{
-      const {habitat,canvas,settings,config}=globalThis.glassAudit;
+      const {habitat,canvas,settings,config,cameraRule}=globalThis.glassAudit;
       habitat.material.uniforms.uAuditMode.value=mode;habitat.material.uniforms.uSurfaceCache.value=cached;
       habitat.resetAccumulation();habitat.resetSurface();
       // Warm the cache before comparing its stationary estimate with exact paths.
       const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
       if(cached) {
-        while(habitat.surfaceSample<256) {habitat.render();await tick();}
+        // Bounded: a pass that cannot advance the atlas must fail, not spin.
+        // A pass that cannot advance the atlas (no path budget, band or sample
+        // progress over completed camera samples) must fail, not spin.
+        for(let state='',since=0;habitat.surfaceSample<256;) {
+          const now=`${habitat.surfaceSample}/${habitat.surfaceBand}/${habitat.surfaceBudget}`;
+          if(now!==state) {state=now;since=habitat.samples;}
+          else if(habitat.samples-since>8) throw new Error(`The surface atlas stopped at ${habitat.surfaceSample} samples`);
+          habitat.render();await tick();
+        }
         habitat.advanceSurface=()=>{};
         habitat.resetAccumulation();
       }
@@ -88,7 +100,7 @@ try {
         previous=pixels;last=n;
       }
       const error=gl.getError(),image=canvas.toDataURL('image/png');
-      return {gpu,settings,camera:{position:habitat.camera.position.toArray(),quaternion:habitat.camera.quaternion.toArray(),fov:habitat.camera.fov},
+      return {gpu,settings,requestedSettings:config.settings,camera:{rule:cameraRule,position:habitat.camera.position.toArray(),quaternion:habitat.camera.quaternion.toArray(),fov:habitat.camera.fov},
         cloudMass:habitat.cloudMass,surfaceSamples:habitat.surfaceSample,raySize:habitat.raySize,samples:habitat.samples,
         seconds:(performance.now()-start)/1000,error,image,cols,rows,
         blocks:Array.from(means,(mean,i)=>({mean,variance:m2[i]/(last-1),standardError:Math.sqrt(m2[i]/(last-1)/last)}))};

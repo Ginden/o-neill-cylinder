@@ -146,8 +146,14 @@ comparison. The default is 1280 × 720 at 256 samples, fixed exposure, no
 denoising or clouds. The first three use exact paths; the last freezes the
 surface atlas after 256 samples. `AUDIT_WIDTH`, `AUDIT_HEIGHT`, `AUDIT_SAMPLES`,
 `AUDIT_OUTPUT` and `AUDIT_URL` override the run; `AUDIT_SETTINGS` accepts an
-exported experiment JSON file (physical settings only). JSON includes the
-camera, settings, GPU, block means and per-sample variances. Luminance is
+exported experiment JSON file. It goes through the same parser as imported
+experiments (malformed values fail before rendering), and only its physical
+settings are used: the audit always traces Natural light at High quality with
+clouds off. The camera stands 6.2 km toward the −z endcap; habitats shorter
+than 24 km keep the same fraction of their half-length (−2.07 km in Small
+cylinder). The cached variant fails if the atlas stops advancing. JSON includes
+the camera and its placement rule, the effective and requested settings, GPU,
+block means and per-sample variances. Luminance is
 CIE Y relative to `SOLAR_ILLUMINANCE`, before display exposure or tone mapping.
 
 ## How it works
