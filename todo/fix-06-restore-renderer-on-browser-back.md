@@ -30,3 +30,23 @@ Keep cleanup for a document that is actually leaving.
 - Change viewpoint on the restored page, await a new accumulation and a
   complete sample, then save a PNG. Repeat the navigation cycle to cover
   lifecycle handlers that run only once.
+
+## Resolution (2026-12-13)
+
+`pagehide` no longer disposes the renderer when `event.persisted` is true: it
+cancels the page's frame loop and tells the worker the page is hidden (the
+worker stops its frames). A persisted `pageshow` restarts the frame loop with
+`previous` rebased to the restore time and marks the page visible again; the
+worker's visibility handler already restarts its own clock, so time away is
+not simulated. A document that is really leaving is still disposed; both
+listeners are permanent, so later cycles work.
+
+Browser test (`tests/browser/lifecycle.spec.ts`): a production build served
+by a small static server, full Chromium with the back/forward cache enabled.
+(Playwright's headless shell refuses the cache with
+`BackForwardCacheDisabledForDelegate`, and a restored page fires no `load`, so
+`goBack` waits for commit and `pageshow`.) Two cycles of navigating away and
+back each log a persisted `pagehide`/`pageshow` pair in the same document;
+after each, choosing a new viewpoint produces a new accumulation with a
+complete path sample and a nonblack saved PNG. With the old handler the
+restore succeeds but no render report follows, and the test hits its guard.

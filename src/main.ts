@@ -234,7 +234,21 @@ function start() {
   }
   frameHandle = requestAnimationFrame(frame);
   document.addEventListener('visibilitychange', () => renderer.setVisible(!document.hidden));
-  window.addEventListener('pagehide', () => { cancelAnimationFrame(frameHandle); renderer.dispose(); }, { once: true });
+  // A page entering the back/forward cache keeps its worker, suspended; a
+  // restore resumes the same document without running startup again.
+  window.addEventListener('pagehide', event => {
+    cancelAnimationFrame(frameHandle);
+    if (event.persisted) renderer.setVisible(false);
+    else renderer.dispose();
+  });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    // Time away from the page is not simulated weather time; the worker also
+    // restarts its clock when it becomes visible again.
+    previous = performance.now(); elapsed = 0;
+    renderer.setVisible(!document.hidden);
+    frameHandle = requestAnimationFrame(frame);
+  });
 }
 
 function showRendererError(error: unknown) {
