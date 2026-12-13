@@ -121,10 +121,10 @@ function frame(now: number) {
       }
       // Every change of the image's state is reported as it happens; readouts
       // also refresh ten times a second.
-      const report = [renderer.samples, renderer.stopReason,renderer.mode, renderer.preparing, renderer.raySize, renderer.accumulation].join();
+      const report = [renderer.samples, renderer.stopReason,renderer.mode, renderer.preparing, renderer.raySize, renderer.presentable, renderer.accumulation].join();
       if (report !== lastReport || now - lastStats >= 100) {
         post({ type: 'stats', stats: {
-          samples: renderer.samples, stopReason:renderer.stopReason,mode: renderer.mode, preparing:renderer.preparing, raySize: renderer.raySize, accumulation: renderer.accumulation,
+          samples: renderer.samples, stopReason:renderer.stopReason,mode: renderer.mode, preparing:renderer.preparing, raySize: renderer.raySize, presentable: renderer.presentable, accumulation: renderer.accumulation,
           luminance: renderer.luminance(), clearAirBlueExtinction: renderer.clearAirBlueExtinction,
           weather: weather.stats, fps, sampleRate
         } });
@@ -174,7 +174,8 @@ self.onmessage = ({ data }: MessageEvent<RenderRequest>) => {
         previous = lastRate = performance.now(); frames = 0; paths = 0;
         frameHandle = requestAnimationFrame(frame);
       }
-    } else {
+    } else if (!renderer?.presentable) post({ type: 'screenshot', id: data.id, blob: null });
+    else {
       void canvas.convertToBlob({ type: 'image/png' }).then(blob => {
         post({ type: 'screenshot', id: data.id, blob });
       }).catch(fail);

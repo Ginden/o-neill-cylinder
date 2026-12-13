@@ -139,3 +139,123 @@ test('camera updates draw previews while tracer compilation and particle tables 
   expect(result.finished.probe!.tracerDraws).toBeGreaterThan(0);
   expect(result.acks).toBeGreaterThanOrEqual(3);
 });
+
+test('Save image waits for a drawn preview, not for a nonempty ray size or bright pixels',async({page})=>{
+  await openIsolatedPage(page);
+  const result=await page.evaluate(async()=>{
+    const module='/src/settings.ts',{defaults}=await import(module);
+    const source=`
+      let holdPreview=true,holdTracer=true,previewQueries=0,previewDraws=0,currentProgram=null,nativeParallel=false;
+      const previewShaders=new Set(),previewPrograms=new Set(),tracerShaders=new Set(),tracerPrograms=new Set();
+      const prototype=WebGL2RenderingContext.prototype;
+      const extension=prototype.getExtension,parameter=prototype.getProgramParameter,shaderSource=prototype.shaderSource,attach=prototype.attachShader,use=prototype.useProgram;
+      prototype.getExtension=function(name){
+        const found=extension.call(this,name);
+        if(name!=='KHR_parallel_shader_compile')return found;
+        nativeParallel=!!found;return found??{COMPLETION_STATUS_KHR:0x91B1};
+      };
+      prototype.getProgramParameter=function(program,name){
+        if(name===0x91B1){
+          if(previewPrograms.has(program)){previewQueries++;if(holdPreview)return false;}
+          if(holdTracer&&tracerPrograms.has(program))return false;
+          return parameter.call(this,program,nativeParallel?name:this.LINK_STATUS);
+        }
+        return parameter.call(this,program,name);
+      };
+      prototype.shaderSource=function(shader,source){
+        if(source.includes('uSurfaceKind'))previewShaders.add(shader);
+        if(source.includes('void advancePath('))tracerShaders.add(shader);
+        return shaderSource.call(this,shader,source);
+      };
+      prototype.attachShader=function(program,shader){
+        if(previewShaders.has(shader))previewPrograms.add(program);
+        if(tracerShaders.has(shader))tracerPrograms.add(program);
+        return attach.call(this,program,shader);
+      };
+      prototype.useProgram=function(program){currentProgram=program;return use.call(this,program);};
+      for(const name of ['drawArrays','drawElements']){
+        const draw=prototype[name];
+        prototype[name]=function(...args){if(previewPrograms.has(currentProgram))previewDraws++;return draw.apply(this,args);};
+      }
+      const send=globalThis.postMessage.bind(globalThis);
+      globalThis.postMessage=(message,...args)=>send(message.type==='stats'?{...message,probe:{previewQueries,previewDraws}}:message,...args);
+      globalThis.addEventListener('message',event=>{
+        if(event.data.type==='test-release-preview'){holdPreview=false;event.stopImmediatePropagation();}
+        if(event.data.type==='test-release-tracer'){holdTracer=false;event.stopImmediatePropagation();}
+      });
+      await import(${JSON.stringify(new URL('/src/render/worker.ts',location.href).href)});
+      send({type:'test-ready'});
+    `;
+    type Stats={samples:number;mode:string;preparing:string|null;raySize:string;presentable:boolean};
+    type Message={type:string;message?:string;id?:number;blob?:Blob|null;stats?:Stats;probe?:{previewQueries:number;previewDraws:number}};
+    const url=URL.createObjectURL(new Blob([source],{type:'application/javascript'})),worker=new Worker(url,{type:'module'});
+    const history:Message[]=[],waiters:{accept:(message:Message)=>boolean;resolve:(message:Message)=>void;reject:(error:Error)=>void}[]=[];
+    let failure:Error|undefined,nextId=0;
+    worker.onerror=event=>{failure=new Error(event.message);for(const waiter of waiters)waiter.reject(failure);};
+    worker.onmessage=({data}:MessageEvent<Message>)=>{
+      if(data.type==='error'){failure=new Error(data.message);for(const waiter of waiters)waiter.reject(failure);return;}
+      history.push(data);
+      for(let i=waiters.length-1;i>=0;i--)if(waiters[i].accept(data)){waiters[i].resolve(data);waiters.splice(i,1);}
+    };
+    const next=(accept:(message:Message)=>boolean)=>failure?Promise.reject(failure):history.find(accept)
+      ? Promise.resolve(history.find(accept)!) : new Promise<Message>((resolve,reject)=>waiters.push({accept,resolve,reject}));
+    const save=async()=>{
+      const id=nextId++;worker.postMessage({type:'screenshot',id});
+      const {blob}=await next(message=>message.type==='screenshot'&&message.id===id);
+      if(!blob)return null;
+      const image=await createImageBitmap(blob),context=new OffscreenCanvas(image.width,image.height).getContext('2d')!;
+      context.drawImage(image,0,0);const rgba=context.getImageData(0,0,image.width,image.height).data;
+      let max=0;for(let i=0;i<rgba.length;i+=4)max=Math.max(max,rgba[i],rgba[i+1],rgba[i+2]);
+      return {width:image.width,height:image.height,max};
+    };
+    try {
+      await next(message=>message.type==='test-ready');
+      const state={settings:{...defaults,quality:'fast',clouds:false,paused:true},width:96,height:64,pixelRatio:1,
+        position:[0.2,-3.8,-8.4],quaternion:[0,0,0,1],interacting:false,resetWeather:false};
+      const canvas=new OffscreenCanvas(96,64);worker.postMessage({type:'init',canvas,state},[canvas]);
+      // The ray size is known and the renderer is polling the held preview program.
+      const held=await next(message=>!!message.stats?.raySize&&message.probe!.previewQueries>1);
+      const early=await save();
+      worker.postMessage({type:'test-release-preview'});
+      const drawn=await next(message=>message.stats?.presentable===true);
+      const preview=await save();
+      // A legitimately black view: no sunlight, minimum fixed exposure.
+      Object.assign(state.settings,{solarPower:0,adaptiveExposure:false,exposure:0.0625});worker.postMessage({type:'state',state});
+      worker.postMessage({type:'test-release-tracer'});
+      const traced=await next(message=>message.stats?.mode==='path'&&message.stats.samples>0);
+      const dark=await save();
+      return {held,early,drawn,preview,traced,dark};
+    } finally {worker.terminate();URL.revokeObjectURL(url);}
+  });
+  expect(result.held.stats!.presentable).toBe(false);
+  expect(result.held.probe!.previewDraws).toBe(0);
+  expect(result.early).toBeNull();
+  expect(result.drawn.stats!.mode).toBe('preview');
+  expect(result.drawn.stats!.samples).toBe(0);
+  expect(result.drawn.probe!.previewDraws).toBeGreaterThan(0);
+  expect(result.preview).toMatchObject({width:96,height:64});
+  expect(result.preview!.max).toBeGreaterThan(0);
+  expect(result.traced.stats!.presentable).toBe(true);
+  expect(result.dark).toMatchObject({width:96,height:64});
+  expect(result.dark!.max).toBeLessThan(result.preview!.max);
+});
+
+test('resizing clears the drawn image until the next draw',async({page})=>{
+  await openIsolatedPage(page);
+  const result=await page.evaluate(async()=>{
+    const rendererModule='/src/render/renderer.ts',settingsModule='/src/settings.ts';
+    const {HabitatRenderer}=await import(rendererModule),{defaults}=await import(settingsModule);
+    const habitat=new HabitatRenderer(document.createElement('canvas'),{...defaults,quality:'fast',clouds:false,paused:true});
+    habitat.resize(64,48,'fast',1);
+    const before=habitat.presentable;
+    const tick=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    while(!habitat.presentable){habitat.render(true);await tick();}
+    habitat.resize(64,48,'fast',1);const sameSize=habitat.presentable;
+    while(!habitat.presentable){habitat.render(true);await tick();}
+    habitat.resize(80,40,'fast',1);const resized=habitat.presentable;
+    while(!habitat.presentable){habitat.render(true);await tick();}
+    habitat.dispose();
+    return {before,sameSize,resized};
+  });
+  expect(result).toEqual({before:false,sameSize:false,resized:false});
+});

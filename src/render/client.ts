@@ -19,7 +19,7 @@ export class RenderClient {
   private nextScreenshot = 0;
   private readonly screenshots = new Map<number, { resolve: (blob: Blob) => void; reject: (error: Error) => void }>();
   stats: RenderStats = {
-    samples: 0, stopReason:null,mode: 'preview', preparing:'shaders',raySize: '', accumulation: 0, luminance: null, clearAirBlueExtinction: 0,
+    samples: 0, stopReason:null,mode: 'preview', preparing:'shaders',raySize: '', presentable: false, accumulation: 0, luminance: null, clearAirBlueExtinction: 0,
     weather: { seconds: 0, maxWind: 0, cloudMass: 0, cloudFraction: 0, maxTemperatureAnomaly: 0, achievedSpeed: 0 },
     fps: 0, sampleRate: 0
   };
@@ -38,12 +38,15 @@ export class RenderClient {
         canvas.dataset.mode = data.stats.mode;
         canvas.dataset.preparing=data.stats.preparing??'';
         canvas.dataset.raySize = data.stats.raySize;
+        canvas.dataset.presentable = String(data.stats.presentable);
         canvas.dataset.accumulation = String(data.stats.accumulation);
         // Each new sample, mode or image size is an event: scripts and tests
         // wait for it instead of polling.
         canvas.dispatchEvent(new CustomEvent<RenderStats>('renderstate', { detail: data.stats }));
       } else if (data.type === 'screenshot') {
-        this.screenshots.get(data.id)!.resolve(data.blob);
+        const pending = this.screenshots.get(data.id)!;
+        if (data.blob) pending.resolve(data.blob);
+        else pending.reject(new Error('The view is not drawn yet. Save it once the preview appears.'));
         this.screenshots.delete(data.id);
       } else this.fail(new Error(data.message));
     };

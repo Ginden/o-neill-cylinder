@@ -120,6 +120,9 @@ export class HabitatRenderer {
   mode:'preview'|'path'='preview';
   samples=0;
   raySize='';
+  /** The drawing buffer holds a completed preview or path image of the current
+   * size. Resizing clears it; exporting before the first draw saves black. */
+  presentable=false;
   private readonly geometry = new THREE.PlaneGeometry(2, 2);
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas, settings: Settings, populations?: Populations|null) {
@@ -437,6 +440,8 @@ export class HabitatRenderer {
     for (const target of this.targets) target.setSize(x,y);
     this.guideTarget.setSize(x,y);this.denoiser.resize(x,y);
     this.resetAccumulation();this.raySize=`${x}×${y}`;
+    // setSize reallocates (and clears) the drawing buffer even at an unchanged ray size.
+    this.presentable=false;
   }
 
   render(interacting=false) {
@@ -462,7 +467,7 @@ export class HabitatRenderer {
     // estimates are bounded running averages; static scenes use the exact mean.
     const bounded=this.liveWeather || (cacheActive && this.cacheIteration<CACHE_WARMUP);
     if(this.mode==='preview') {
-      this.preview.render(this.renderer,this.camera,exposure,this.settings.adaptiveExposure);
+      this.preview.render(this.renderer,this.camera,exposure,this.settings.adaptiveExposure);this.presentable=true;
       if (!physicalReady) {this.work.preview(null,null);return true;}
       if (cacheActive && this.diffusionDirty) this.updateDiffusion();
       this.work.preview(cacheActive ? {pixels:this.cachePaths(),draw:()=>this.advanceCache()} : null,
@@ -470,7 +475,7 @@ export class HabitatRenderer {
       return true;
     }
     if (this.stopReason) {
-      if (this.display.dirty) this.work.submit('preview',1,()=>this.display.show(this.renderer,this.targets[this.targetIndex],this.guideTarget,this.historySamples));
+      if (this.display.dirty) this.work.submit('preview',1,()=>{this.display.show(this.renderer,this.targets[this.targetIndex],this.guideTarget,this.historySamples);this.presentable=true;});
       return false;
     }
     // Budgets count paths, independently of image size and adaptive band size.
@@ -521,7 +526,7 @@ export class HabitatRenderer {
       }
       if (++this.band<this.bands) return;
       this.band=0;this.targetIndex=1-this.targetIndex;this.guidesDirty=false;
-      this.display.show(this.renderer,target,this.guideTarget,history+1,this.samples+1);
+      this.display.show(this.renderer,target,this.guideTarget,history+1,this.samples+1);this.presentable=true;
       this.historySamples=history+1;
       this.samples++;
       void this.convergence.check(this.renderer,target,history+1,this.settings.stopWhenConverged && !warming,!cacheActive);

@@ -201,7 +201,7 @@ function start() {
     element('cloud-fraction').textContent = `${(renderer.stats.weather.cloudFraction*100).toFixed(1)}%`;
     element('max-wind').textContent = `${renderer.stats.weather.maxWind.toFixed(1)} m/s`;
     element('cloud-mass').textContent = `${(renderer.stats.weather.cloudMass/1e6).toFixed(1)} kt`;
-    element<HTMLButtonElement>('snapshot').disabled = !renderer.stats.raySize;
+    element<HTMLButtonElement>('snapshot').disabled = !renderer.stats.presentable;
     if (renderer.stats.raySize) element('render-state').textContent=renderer.stats.preparing
       ? renderer.stats.preparing==='shaders' ? 'Compiling path tracer…' : 'Preparing atmosphere…'
       : renderer.stats.stopReason

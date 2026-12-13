@@ -19,6 +19,8 @@ export interface RenderStats {
   mode: 'preview' | 'path';
   preparing:'shaders'|'atmosphere'|null;
   raySize: string;
+  /** Save image has a completed preview or path image of the current size. */
+  presentable: boolean;
   /** Increments whenever accumulated samples are discarded. */
   accumulation: number;
   luminance: number | null;
@@ -37,5 +39,6 @@ export type RenderRequest =
 export type RenderResponse =
   | { type: 'ack' }
   | { type: 'stats'; stats: RenderStats }
-  | { type: 'screenshot'; id: number; blob: Blob }
+  /** `null` when no completed image is drawn yet. */
+  | { type: 'screenshot'; id: number; blob: Blob | null }
   | { type: 'error'; message: string };
