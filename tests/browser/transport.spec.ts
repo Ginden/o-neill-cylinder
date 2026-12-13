@@ -265,7 +265,7 @@ async function routeProbe(page:Page,overrides:Record<string,unknown>[],main:stri
     for (const override of overrides) {
       const habitat=new HabitatRenderer(document.createElement('canvas'),{...defaults,clouds:false,...override});
       const uniforms:Record<string,{value:unknown}>={...habitat.material.uniforms};
-      for (const [key,value] of Object.entries(extra)) uniforms[key]={value:new THREE.Vector3(...value)};
+      for (const [key,value] of Object.entries(extra)) uniforms[key]={value:value.length===4 ? new THREE.Vector4(...value) : new THREE.Vector3(...value)};
       const target=new THREE.WebGLRenderTarget(size,size,{type:THREE.FloatType,depthBuffer:false});
       const material=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,uniforms,
         vertexShader:'void main(){gl_Position=vec4(position.xy,0,1);}',fragmentShader:source+'\nout vec4 outColor;\n'+main});
@@ -334,4 +334,67 @@ test('selects every clear mirror route across the solar disk despite float refle
   expect(receiver[4].clear).toBe(0);
   // Receivers across the habitat cover open and blocked routes alike.
   for (const k of [0,2,3]) {expect(sweep[k].clear).toBeGreaterThan(200);expect(sweep[k].clear).toBeLessThan(size*size-200);}
+});
+
+test('culls pane searches only when the whole projected solar disk misses the windows',async({page})=>{
+  // fix-17: the Sun at 88° elevation, a narrow habitat. The ray is built from
+  // the open reflection point at −54° and the receiver: reflecting the
+  // receiver's direction at the pane gives the incoming sunlight.
+  const radius=0.5,receiver=[-0.02256880,-0.26361079,-13.11961194],pane=[0.29384,-0.40454,-3.20060];
+  const card={lightMode:'sun',sunAzimuth:90,sunElevation:88,radius,length:48,terrainHeight:0};
+  const out=receiver.map((c,i)=>c-pane[i]),outLength=Math.hypot(...out),u=out.map(c=>c/outLength);
+  const wall=[pane[0]/Math.hypot(pane[0],pane[1]),pane[1]/Math.hypot(pane[0],pane[1]),0];
+  const v=u.map((c,i)=>c-2*(u[0]*wall[0]+u[1]*wall[1])*wall[i]),sun=v.map(c=>-c);
+  const centre=[0,Math.cos(88*Math.PI/180),Math.sin(88*Math.PI/180)];
+  const offAxis=Math.acos(sun[0]*centre[0]+sun[1]*centre[1]+sun[2]*centre[2]);
+  // The light enters through the window at 66°, far up the habitat.
+  const across=Math.hypot(v[0],v[1]),cosine=(v[0]*wall[0]+v[1]*wall[1])/across,chord=2*radius*cosine;
+  const entry=[pane[0]-v[0]/across*chord,pane[1]-v[1]/across*chord,pane[2]-v[2]/across*chord];
+  expect(offAxis).toBeLessThan(0.00465);
+  expect(Math.atan2(entry[1],entry[0])*180/Math.PI).toBeCloseTo(66,0);
+  expect(Math.abs(entry[2])).toBeLessThan(24);
+  const inPlane=radius*cosine,focus=inPlane/Math.abs(inPlane-2*Math.hypot(out[0],out[1]));
+  const size=64;
+  const main=`
+    uniform vec3 uReceiver;
+    uniform vec3 uRay;
+    uniform vec3 uSweep;
+    void main(){
+      uint i=uint(gl_FragCoord.x)+uint(gl_FragCoord.y)*${size}u;
+      wavelength=vec4(550.0);spectralBin=vec4(17.0);prepareWavelength();
+      rngState=i*7919u+0x2545f491u;
+      vec3 p=uReceiver,sun=normalize(uRay);
+      if (i>0u) {
+        if (uSweep.x>0.5) {float r=uRadius*0.99*sqrt(randomValue()),a=2.0*PI*randomValue(),z=(randomValue()-0.5)*uLength*0.95;p=vec3(r*cos(a),r*sin(a),z);}
+        rngState=i*9781u+0x68bc21ebu;sun=solarSample();
+      }
+      PaneRoute route;
+      float total=paneRoutes(p,sun,true,route);
+      // Pixel 0: the constructed ray's drawn reflection; others: total weight.
+      outColor=i==0u ? (total>0.0 ? vec4(route.point,route.ratio) : vec4(0.0)) : vec4(total,0.0,0.0,1.0);
+    }`;
+  const probe=async(settings:Record<string,unknown>,sweep:number,mask?:number[])=>(await routeProbe(page,[settings],main,size,
+    {uReceiver:receiver,uRay:sun,uSweep:[sweep,0,0],...(mask ? {uPaneSources:mask} : {})}))[0];
+  const scenes:Record<string,unknown>[]=[card,{lightMode:'sun',sunAzimuth:0,sunElevation:90},{lightMode:'mirrors',sunAzimuth:59,sunElevation:-37,mirrorTilt:12}];
+  const rows=[];
+  for (const [k,scene] of scenes.entries()) for (const sweep of k===0 ? [0,1] : [1]) {
+    const masked=await probe(scene,sweep),full=await probe(scene,sweep,[1,1,1,1]),none=await probe(scene,sweep,[0,0,0,0]);
+    let lost=0,found=0,culledFound=0;
+    for (let i=4;i<masked.length;i+=4) {
+      if (Math.abs(masked[i]-full[i])>1e-6) lost++;
+      if (full[i]>0) found++;
+      if (full[i]>0 && none[i]<=0) culledFound++;
+    }
+    rows.push({scene,sweep,lost,found,culledFound,ray:[...masked.slice(0,4)],fullRay:[...full.slice(0,4)]});
+  }
+  await test.info().attach('pane-culling',{body:JSON.stringify({offAxis,focus,entry,rows}),contentType:'application/json'});
+  // The constructed ray: the production mask keeps the reflection at −54°.
+  const [bx,by,bz,ratio]=rows[0].ray;
+  expect(Math.hypot(bx-pane[0],by-pane[1],bz-pane[2])).toBeLessThan(0.002);
+  expect(Math.abs(ratio/focus-1)).toBeLessThan(0.01);
+  for (const row of rows) expect(row.lost,`routes lost to culling in ${JSON.stringify(row.scene)}`).toBe(0);
+  // Across the disk the card's scene has reflections that culling every
+  // source would lose, at its receiver and through the habitat.
+  expect(rows[0].culledFound).toBeGreaterThan(100);
+  expect(rows[1].culledFound).toBeGreaterThan(0);
 });

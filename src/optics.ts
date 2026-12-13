@@ -37,20 +37,30 @@ export function mirrorGeometry(s: Settings) {
  * reflected by a pane on the way: a beam entering through one window must meet
  * another window across the habitat. In the plane across the axis, light
  * travelling at angle β that enters the wall at angle α leaves it at
- * 2β + π − α. Routes that cannot need no search for pane reflections. The test
- * is conservative: its margin covers the solar disk and the sampling, and it
- * ignores the mirrors' finite size and the habitat's length. */
+ * 2β + π − α. Routes that cannot need no search for pane reflections.
+ *
+ * The test covers the whole solar disk, whose image in a plane mirror is a
+ * disk of the same radius. A cone of half-angle r around a direction at polar
+ * angle θ from the axis spans in-plane angles β ± asin(sin r / sin θ); near the
+ * axis that is a wide range, and a disk containing the axis spans every β. The
+ * margin covers the sampling of α and β; the test ignores the mirrors' finite
+ * size and the habitat's length, so it is conservative. */
 export function paneRouteSources(s: Settings): boolean[] {
   const sun = sunDirection(s);
   const routes: Vec3[] = [sun, ...(s.lightMode === 'mirrors' ? mirrorGeometry(s).map(panel => reflect(sun, panel.normal)) : [])];
   const centers = [-Math.PI / 6, Math.PI / 2, 7 * Math.PI / 6], half = s.windowFraction * Math.PI / 3, margin = 0.02;
   const inWindow = (angle: number) => centers.some(center => Math.abs(Math.atan2(Math.sin(angle - center), Math.cos(angle - center))) < half + margin);
+  const crosses = (beta: number) => centers.some(center => Array.from({ length: 65 }, (_, k) => center - half + 2 * half * k / 64)
+    .some(alpha => Math.cos(alpha - beta) < margin && inWindow(2 * beta + Math.PI - alpha)));
   return [0, 1, 2, 3].map(source => {
     const toward = routes[source];
-    if (!toward || Math.hypot(toward[0], toward[1]) < 1e-4) return false;
-    const beta = Math.atan2(-toward[1], -toward[0]);
-    return centers.some(center => Array.from({ length: 65 }, (_, k) => center - half + 2 * half * k / 64)
-      .some(alpha => Math.cos(alpha - beta) < margin && inWindow(2 * beta + Math.PI - alpha)));
+    if (!toward) return false;
+    const across = Math.hypot(toward[0], toward[1]);
+    if (across <= Math.sin(SOLAR_ANGULAR_RADIUS)) return true; // The disk spans every β.
+    const beta = Math.atan2(-toward[1], -toward[0]), spread = Math.asin(Math.sin(SOLAR_ANGULAR_RADIUS) / across);
+    // Steps of at most 0.01 rad move the exit angle by at most the margin.
+    const steps = Math.ceil(2 * spread / 0.01);
+    return Array.from({ length: steps + 1 }, (_, k) => beta - spread + 2 * spread * k / steps).some(crosses);
   });
 }
 

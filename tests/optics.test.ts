@@ -1,7 +1,7 @@
 import { describe,expect,it } from 'vitest';
 import { defaults } from '../src/settings';
 import { boundaryDistance,directIllumination,routeThroughput } from '../src/physics';
-import { dot,exteriorPath,glassPlate,glassReflectance,intersectMirror,mirrorGeometry,paneRouteSources,reflect,shellHit,sunDirection,windowOpening } from '../src/optics';
+import { dot,exteriorPath,glassPlate,glassReflectance,intersectMirror,mirrorGeometry,paneRouteSources,reflect,shellHit,SOLAR_ANGULAR_RADIUS,sunDirection,windowOpening } from '../src/optics';
 import { cloudMajorants } from '../src/render/majorant';
 import { plateReference } from './glass-reference';
 
@@ -93,14 +93,77 @@ describe('explicit solar optics',()=>{
 });
 
 describe('sunlight reflected by panes',()=>{
+  // Brute force over the solar disk (and its mirror images): whether any
+  // direction on it enters one window and leaves the wall in another, in the
+  // plane across the axis, with no margin.
+  const centers=[-Math.PI/6,Math.PI/2,7*Math.PI/6];
+  const wrap=(angle:number)=>angle-2*Math.PI*Math.round(angle/(2*Math.PI));
+  function diskCrossesWindows(toward:readonly number[],windowFraction:number) {
+    const half=windowFraction*Math.PI/3,inside=(angle:number)=>centers.some(c=>Math.abs(wrap(angle-c))<half);
+    const z=Math.abs(toward[2])<0.9 ? [0,0,1] : [0,1,0];
+    const u=[toward[1]*z[2]-toward[2]*z[1],toward[2]*z[0]-toward[0]*z[2],toward[0]*z[1]-toward[1]*z[0]],ul=Math.hypot(...u);
+    const e1=u.map(c=>c/ul),e2=[toward[1]*e1[2]-toward[2]*e1[1],toward[2]*e1[0]-toward[0]*e1[2],toward[0]*e1[1]-toward[1]*e1[0]];
+    for (const fraction of [0,0.5,0.999]) for (let k=0;k<(fraction ? 180 : 1);k++) {
+      const a=fraction*SOLAR_ANGULAR_RADIUS,phi=2*Math.PI*k/180;
+      const d=[0,1,2].map(i=>toward[i]*Math.cos(a)+Math.sin(a)*(Math.cos(phi)*e1[i]+Math.sin(phi)*e2[i]));
+      if (Math.hypot(d[0],d[1])<1e-9) continue;
+      const beta=Math.atan2(-d[1],-d[0]);
+      for (const c of centers) for (let j=0;j<=400;j++) {
+        const alpha=c-half+2*half*j/400;
+        if (Math.cos(alpha-beta)<0 && inside(2*beta+Math.PI-alpha)) return true;
+      }
+    }
+    return false;
+  }
   it('searches routes only where light entering one window can meet another',()=>{
-    // The default mirrors and a Sun on the 90° azimuth send light onto land.
-    expect(paneRouteSources(defaults)).toEqual([false,false,false,false]);
+    // The default mirrors send the axial Sun onto land.
+    expect(paneRouteSources(defaults).slice(1)).toEqual([false,false,false]);
     expect(paneRouteSources({...defaults,lightMode:'sun',sunElevation:30})).toEqual([false,false,false,false]);
-    // Along the axis no light crosses the habitat at all.
-    expect(paneRouteSources({...defaults,lightMode:'sun',sunAzimuth:59,sunElevation:90})[0]).toBe(false);
+    // A disk containing the axis spans every in-plane direction: its rim enters
+    // a window almost grazing and meets the glass again (with the habitat's
+    // finite length, only right next to the pane).
+    expect(diskCrossesWindows(sunDirection(defaults),defaults.windowFraction)).toBe(true);
+    expect(paneRouteSources({...defaults,lightMode:'sun',sunAzimuth:59,sunElevation:90})[0]).toBe(true);
     // Off the symmetric azimuths a direct beam reaches the panes across.
     expect(paneRouteSources({...defaults,lightMode:'sun',sunAzimuth:59,sunElevation:-37})).toEqual([true,false,false,false]);
+  });
+  it('keeps every route whose solar disk, not just its centre, can reach a pane',()=>{
+    // fix-17: 6° of azimuth at 88° elevation lies inside the disk.
+    const card={...defaults,lightMode:'sun' as const,sunAzimuth:90,sunElevation:88,radius:0.5,length:48,terrainHeight:0};
+    const edge=sunDirection({...card,sunAzimuth:96}),centre=sunDirection(card);
+    expect(Math.acos(dot(edge,centre))).toBeLessThan(SOLAR_ANGULAR_RADIUS);
+    expect(diskCrossesWindows(centre,card.windowFraction)).toBe(true);
+    expect(paneRouteSources(card)[0]).toBe(true);
+    // Random near-axis Suns, direct and reflected by tilted mirrors, plus
+    // ordinary elevations: no route that brute force finds may be culled.
+    let state=12345;
+    const random=()=>(state=(state*1103515245+12345)%2147483648)/2147483648;
+    let culledByCentre=0,kept=0,culled=0;
+    for (let trial=0;trial<80;trial++) {
+      const near=trial%4!==3;
+      const settings={...defaults,lightMode:trial%2 ? 'mirrors' as const : 'sun' as const,
+        sunAzimuth:Math.round(random()*360),sunElevation:near ? (random()<0.5 ? -1 : 1)*(85+5*random()) : -90+180*random(),
+        mirrorTilt:Math.round(-35+70*random()),windowFraction:0.1+0.6*random()};
+      const sun=sunDirection(settings);
+      const routes=[sun,...(settings.lightMode==='mirrors' ? mirrorGeometry(settings).map(panel=>reflect(sun,panel.normal)) : [])];
+      const flags=paneRouteSources(settings);
+      routes.forEach((toward,source)=>{
+        if (!diskCrossesWindows(toward,settings.windowFraction)) {culled+=flags[source] ? 0 : 1;return;}
+        kept++;
+        expect(flags[source],`source ${source} of ${JSON.stringify(settings)}`).toBe(true);
+        const across=Math.hypot(toward[0],toward[1]);
+        if (across>Math.sin(SOLAR_ANGULAR_RADIUS)) {
+          const beta=Math.atan2(-toward[1],-toward[0]),half=settings.windowFraction*Math.PI/3;
+          if (!centers.some(c=>Array.from({length:401},(_,j)=>c-half+2*half*j/400).some(alpha=>Math.cos(alpha-beta)<0
+            && centers.some(w=>Math.abs(wrap(2*beta+Math.PI-alpha-w))<half)))) culledByCentre++;
+        }
+      });
+    }
+    // The sweep exercises disks whose centre alone would be culled, and still
+    // culls routes that cannot reach a pane.
+    expect(culledByCentre).toBeGreaterThan(5);
+    expect(kept).toBeGreaterThan(50);
+    expect(culled).toBeGreaterThan(20);
   });
 });
 

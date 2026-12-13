@@ -36,3 +36,38 @@ reasonable. Keep the common cases with no possible reflection cheap.
 - Include a reflected solar disk, directions straddling the axis, and
   negative controls from the [optics tests](../tests/optics.test.ts).
   Check tracing cost in the default habitat and a near-axial scene.
+
+## Resolution (2026-12-13)
+
+`paneRouteSources` now tests the whole solar disk for every route. A plane
+mirror images the disk into a disk of the same radius, and a cone of
+half-angle r at polar angle θ spans in-plane angles β ± asin(sin r / sin θ),
+so the in-plane range is sampled in steps of at most 0.01 rad (the existing
+0.02 margin covers that step). A disk that contains the axis spans every β
+and keeps its route. Consequence: the axial Sun's direct route is now
+searched. Its rim enters a window almost grazing and meets the same pane
+again, which with the habitat's finite length only lights air right next to
+the glass. The search there costs nothing measurable: at 192 × 128 on
+SwiftShader, 52–59 ms/sample with the direct source masked and 51–55 ms
+enabled (default scene, exact paths).
+
+Verification:
+- Unit (`tests/optics.test.ts`): the card's scene now flags the direct
+  route. A sweep of 80 random settings (near-axis Suns at ±85–90°, ordinary
+  elevations, both light modes, tilts −35…35°, coverage 10–70%) checks every
+  route against a margin-free brute force over 541 disk directions: no route
+  that can reach a pane is culled. The sweep includes routes the old
+  centre-only test would cull, and still culls routes that cannot reach a pane.
+  The old implementation fails both tests.
+- GPU (`transport.spec.ts`): the receiver ray is built independently from the
+  reflection point at −54° (incoming light = receiver direction reflected at
+  the pane). It lies 0.00365 rad from the Sun's centre and enters at 66°,
+  z = 21.60 km. The production mask now finds the reflection at that point
+  (within 1 cm) with focusing 1.6679 against 1.6672 analytically. Over 4,095
+  disk samples at the receiver, 4,095 random receivers, an axial scene and a
+  tilted-mirror scene, the masked search equals the fully enabled one
+  everywhere. The card's scene has 546 (receiver) and 4 (sweep) reflections
+  that the old all-false mask lost. The old code fails this test.
+- Cost in the card's near-axial scene: 109–113 ms/sample with the old mask
+  against 102–118 ms with the new one (SwiftShader, 192 × 128). Hardware
+  timings are pending.
