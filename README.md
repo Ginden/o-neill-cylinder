@@ -476,7 +476,11 @@ profile, the axis is at about 798 hPa.
 - Pane reflections: next-event estimation agrees with brute-force sampling of
   the reflected Sun at 16 land points (χ²/n = 1.4, 25 million samples each).
   The reflection points and focusing match a dense fan of reflected rays to
-  0.1% (browser test for the GPU solver).
+  0.1% (browser test for the GPU solver). Every reflection point is isolated
+  exactly (a quartic in tan(θ/2), split at the roots of its derivatives, with
+  no trigonometry), including close pairs near the caustic. Weights agree with
+  an independent 4096-interval scan to 4 × 10⁻⁵ over 16,000 receivers and disk
+  directions, and the reflected direction obeys the law of reflection to 5 µrad.
 - Mirror routes: route selection agrees ray by ray with an independent
   one-bounce walk over 16,383 solar-disk directions at mirror offsets 0–30°,
   at a fixed receiver and across the habitat. A route is identified by the

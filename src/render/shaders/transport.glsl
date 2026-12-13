@@ -231,59 +231,86 @@ vec4 openRoutes(vec3 p,vec3 sun,out int count) {
 struct PaneRoute {vec3 point;float ratio,weight,exterior;int source;};
 // 1 for routes whose light can meet a pane from inside (paneRouteSources in optics.ts).
 uniform vec4 uPaneSources;
-const int PANE_SCAN=16;
-float paneEquation(float theta,float rho,float delta) {return rho*sin(2.0*theta-delta)-uRadius*sin(theta);}
+// With t = tan(θ/2) on (−1, 1), (1 + t²)² times the pane equation is the
+// quartic P(t) = a4·t⁴ + a3·t³ + a2·t² + a1·t + a0 with k = (a4, a3, a2, a1),
+// a4 = a0 = −s, a3 = −4c − 2R, a2 = 6s, a1 = 4c − 2R, where c = ρ·cos δ and
+// s = ρ·sin δ are p's components along and across the beam. No trigonometry
+// enters: coarse software sines moved close root pairs in or out of existence.
+vec4 paneCoefficients(vec3 p,vec2 beam) {
+  float c=dot(p.xy,beam),s=beam.x*p.y-beam.y*p.x;
+  return vec4(-s,-4.0*c-2.0*uRadius,6.0*s,4.0*c-2.0*uRadius);
+}
+float paneQuartic(float t,vec4 k) {return (((k.x*t+k.y)*t+k.z)*t+k.w)*t+k.x;}
+float paneCubic(float t,vec4 k) {return ((4.0*k.x*t+3.0*k.y)*t+2.0*k.z)*t+k.w;}
 // Pane routes are chosen in proportion to their expected light relative to a
 // direct route: the hero's reflectance times the focusing factor, capped near
 // the focus.
 float paneWeight(float ratio,float reflectance) {return reflectance*min(ratio,4.0);}
+// Adds the reflection at t = tan(θ/2), if its pane is open and its route lit,
+// to `total`; with `draw`, `route` receives it in proportion to its weight
+// (weighted reservoir sampling).
+void paneRoot(vec3 p,float t,vec3 v,int source,vec3 sun,bool draw,inout float total,inout PaneRoute route) {
+  vec2 beam=normalize(v.xy),turn=vec2(1.0-t*t,2.0*t)/(1.0+t*t);
+  vec2 wall=normalize(vec2(turn.x*beam.x-turn.y*beam.y,turn.y*beam.x+turn.x*beam.y)),offset=p.xy-wall*uRadius;
+  vec3 reflected=reflect(v,vec3(-wall,0.0));
+  // The reflected ray runs forward to p, through glass, lit along the route.
+  vec3 point=vec3(wall*uRadius,p.z-length(offset)/length(v.xy)*reflected.z);
+  if (dot(reflected.xy,offset)<=0.0 || !windowOpening(point)) return;
+  float exterior=routeWeight(point-vec3(wall,0.0)*(EPS*4.0),source,sun);
+  if (exterior<=0.0) return;
+  vec4 reflectance,transmittance;
+  glassPlate(dot(wall,v.xy),reflectance,transmittance);
+  float focus=uRadius*turn.x,ratio=focus/max(abs(focus-2.0*length(offset)),1e-6);
+  float weight=paneWeight(ratio,reflectance.x);
+  total+=weight;
+  if (draw && randomValue()*total<weight) route=PaneRoute(point,ratio,weight,exterior,source);
+}
 // Finds the pane reflections of every route that carry the solar direction
-// `sun` to p and returns the sum of their selection weights. With `draw`,
-// `route` receives one of them in proportion to its weight (weighted
-// reservoir sampling).
+// `sun` to p and returns the sum of their selection weights; `route` receives
+// one of them with `draw`. Every root is isolated, however close: P'' is
+// quadratic, its roots split P' into monotone pieces, and the roots of P'
+// split P into monotone pieces with at most one root each. A fixed scan
+// missed the close pair on either side of a turning point (near the caustic).
 float paneRoutes(vec3 p,vec3 sun,bool draw,out PaneRoute route) {
   float total=0.0;
   route=PaneRoute(vec3(0.0),0.0,0.0,0.0,0);
-  float rho=length(p.xy),psi=atan(p.y,p.x);
   for (int source=0;source<4;source++) {
     if (source>uMirrorCount) break;
     vec3 toward=routeDirection(source,sun),v=-toward;
-    float across=length(v.xy);
-    if (uPaneSources[source]<0.5 || across<1e-4) continue;
-    float beta=atan(v.y,v.x),delta=psi-beta;
-    float lo=-0.5*PI+1e-4,hLo=paneEquation(lo,rho,delta);
-    for (int k=1;k<=PANE_SCAN;k++) {
-      float hi=-0.5*PI+1e-4+(PI-2e-4)*float(k)/float(PANE_SCAN),hHi=paneEquation(hi,rho,delta);
-      if ((hLo<0.0)!=(hHi<0.0)) {
-        // Narrow the bracket, then Newton steps kept inside it.
-        float a=lo,b=hi,hA=hLo;
-        for (int j=0;j<4;j++) {
-          float m=0.5*(a+b),hM=paneEquation(m,rho,delta);
-          if ((hM<0.0)==(hA<0.0)) {a=m;hA=hM;} else b=m;
-        }
-        float theta=0.5*(a+b);
-        for (int j=0;j<3;j++) {
-          float slope=2.0*rho*cos(2.0*theta-delta)-uRadius*cos(theta);
-          theta=clamp(theta-paneEquation(theta,rho,delta)/(abs(slope)>1e-6 ? slope : 1e-6),a,b);
-        }
-        float phi=theta+beta;
-        vec2 wall=normalize(vec2(cos(phi),sin(phi))),offset=p.xy-wall*uRadius;
-        vec3 reflected=reflect(v,vec3(-wall,0.0));
-        // The reflected ray runs forward to p, through glass, lit along the route.
-        vec3 point=vec3(wall*uRadius,p.z-length(offset)/across*reflected.z);
-        if (dot(reflected.xy,offset)>0.0 && windowOpening(point)) {
-          float exterior=routeWeight(point-vec3(wall,0.0)*(EPS*4.0),source,sun);
-          if (exterior>0.0) {
-            vec4 reflectance,transmittance;
-            glassPlate(dot(wall,v.xy),reflectance,transmittance);
-            float focus=uRadius*cos(theta),ratio=focus/max(abs(focus-2.0*length(offset)),1e-6);
-            float weight=paneWeight(ratio,reflectance.x);
-            total+=weight;
-            if (draw && randomValue()*total<weight) route=PaneRoute(point,ratio,weight,exterior,source);
-          }
+    if (uPaneSources[source]<0.5 || length(v.xy)<1e-4) continue;
+    vec4 k=paneCoefficients(p,normalize(v.xy));
+    // Roots of P'' = 12·a4·t² + 6·a3·t + 2·a2 (the stable quadratic formula
+    // keeps the finite root as a4 vanishes; 1 marks none).
+    float qa=12.0*k.x,qb=6.0*k.y,qc=2.0*k.z,disc=qb*qb-4.0*qa*qc;
+    float q=-0.5*(qb+(qb<0.0 ? -1.0 : 1.0)*sqrt(max(disc,0.0)));
+    float r1=disc>0.0 && abs(qa)>1e-20 ? q/qa : 1.0,r2=disc>0.0 && abs(q)>1e-20 ? qc/q : 1.0;
+    vec4 knots=vec4(-1.0,clamp(min(r1,r2),-1.0,1.0),clamp(max(r1,r2),-1.0,1.0),1.0);
+    // At most one root of P' in each piece: bisection, then Newton on P'.
+    vec4 edges=vec4(-1.0);
+    for (int j=0;j<3;j++) {
+      float a=knots[j],b=knots[j+1],fa=paneCubic(a,k),t=a;
+      if ((fa<0.0)!=(paneCubic(b,k)<0.0)) {
+        for (int i=0;i<6;i++) {float m=0.5*(a+b);if ((paneCubic(m,k)<0.0)==(fa<0.0)) a=m;else b=m;}
+        t=0.5*(a+b);
+        for (int i=0;i<3;i++) {
+          float slope=(12.0*k.x*t+6.0*k.y)*t+2.0*k.z;
+          t=clamp(t-paneCubic(t,k)/(abs(slope)>1e-12 ? slope : 1e-12),a,b);
         }
       }
-      lo=hi;hLo=hHi;
+      edges[j+1]=t;
+    }
+    // At most one root of P between consecutive edges (the last ends at 1):
+    // bisection, then Newton steps kept inside the bracket.
+    for (int j=0;j<4;j++) {
+      float a=edges[j],b=j<3 ? edges[j+1] : 1.0,fa=paneQuartic(a,k);
+      if ((fa<0.0)==(paneQuartic(b,k)<0.0)) continue;
+      for (int i=0;i<6;i++) {float m=0.5*(a+b);if ((paneQuartic(m,k)<0.0)==(fa<0.0)) a=m;else b=m;}
+      float t=0.5*(a+b);
+      for (int i=0;i<3;i++) {
+        float slope=paneCubic(t,k);
+        t=clamp(t-paneQuartic(t,k)/(abs(slope)>1e-12 ? slope : 1e-12),a,b);
+      }
+      paneRoot(p,t,v,source,sun,draw,total,route);
     }
   }
   return total;

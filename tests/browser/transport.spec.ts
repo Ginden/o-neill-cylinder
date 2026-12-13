@@ -398,3 +398,102 @@ test('culls pane searches only when the whole projected solar disk misses the wi
   expect(rows[0].culledFound).toBeGreaterThan(100);
   expect(rows[1].culledFound).toBeGreaterThan(0);
 });
+
+test('finds every pane reflection, including close pairs near a turning point',async({page})=>{
+  // fix-07: sunlight at azimuth 120°, elevation 0° reflects to this receiver
+  // from the panes at −31° and −29°, roots 2° apart.
+  const receiver=[1.73231464748,-2.00091429324,0.5],card={lightMode:'sun',sunAzimuth:120,sunElevation:0},size=64;
+  const constructed=[-31,-29].map(degrees=>[4*Math.cos(degrees*Math.PI/180),4*Math.sin(degrees*Math.PI/180),0.5]);
+  // The two reflected rays meet at the receiver.
+  const sun=[Math.cos(120*Math.PI/180),Math.sin(120*Math.PI/180),0];
+  for (const b of constructed) {
+    const n=[-b[0]/4,-b[1]/4],vn=-(sun[0]*n[0]+sun[1]*n[1]),r=[-sun[0]-2*vn*n[0],-sun[1]-2*vn*n[1]];
+    const o=[receiver[0]-b[0],receiver[1]-b[1]];
+    expect(Math.abs(r[0]*o[1]-r[1]*o[0])/Math.hypot(...o)).toBeLessThan(1e-9);
+    expect(r[0]*o[0]+r[1]*o[1]).toBeGreaterThan(0);
+  }
+  const main=`
+    uniform vec3 uReceiver;
+    uniform vec3 uFirst;
+    uniform vec3 uSecond;
+    uniform vec3 uSweep;
+    // Independent root isolation: a dense scan of the pane quartic, with no
+    // culling mask; each root is weighted as production does.
+    vec2 referenceRoutes(vec3 p,vec3 sun) {
+      float total=0.0;int roots=0;PaneRoute route;
+      for (int source=0;source<4;source++) {
+        if (source>uMirrorCount) break;
+        vec3 v=-routeDirection(source,sun);
+        if (length(v.xy)<1e-4) continue;
+        vec4 k=paneCoefficients(p,normalize(v.xy));
+        float lo=-1.0,hLo=paneQuartic(lo,k);
+        for (int i=1;i<=4096;i++) {
+          float hi=-1.0+2.0*float(i)/4096.0,hHi=paneQuartic(hi,k);
+          if ((hLo<0.0)!=(hHi<0.0)) {
+            float a=lo,b=hi,hA=hLo;
+            for (int j=0;j<24;j++) {float m=0.5*(a+b),hM=paneQuartic(m,k);if ((hM<0.0)==(hA<0.0)) {a=m;hA=hM;} else b=m;}
+            paneRoot(p,0.5*(a+b),v,source,sun,false,total,route);roots++;
+          }
+          lo=hi;hLo=hHi;
+        }
+      }
+      return vec2(total,float(roots));
+    }
+    float constructedWeight(vec3 p,vec3 b,vec3 sun) {
+      if (!windowOpening(b) || routeWeight(b-vec3(normalize(b.xy),0.0)*(EPS*4.0),0,sun)<=0.0) return 0.0;
+      return paneReflection(p,b,normalize(b-p)).y;
+    }
+    void main(){
+      uint i=uint(gl_FragCoord.x)+uint(gl_FragCoord.y)*${size}u;
+      wavelength=vec4(550.0);spectralBin=vec4(17.0);prepareWavelength();
+      rngState=i*7919u+0x2545f491u;
+      vec3 p=uReceiver,sun=uSun;
+      if (i>0u) {
+        if (uSweep.x>0.5) {float r=uRadius*0.99*sqrt(randomValue()),a=2.0*PI*randomValue(),z=(randomValue()-0.5)*uLength*0.95;p=vec3(r*cos(a),r*sin(a),z);}
+        rngState=i*9781u+0x68bc21ebu;sun=solarSample();
+      }
+      PaneRoute route;
+      float total=paneRoutes(p,sun,false,route);
+      vec2 reference=referenceRoutes(p,sun);
+      outColor=vec4(total,reference,i==0u ? constructedWeight(p,uFirst,sun)+constructedWeight(p,uSecond,sun) : 0.0);
+    }`;
+  const probe=async(scene:Record<string,unknown>,sweep:number,z=receiver[2])=>(await routeProbe(page,[scene],main,size,{uReceiver:[receiver[0],receiver[1],z],
+    uFirst:[constructed[0][0],constructed[0][1],z],uSecond:[constructed[1][0],constructed[1][1],z],uSweep:[sweep,0,0]}))[0];
+  const scenes:[Record<string,unknown>,number][]=[[card,0],[card,1],[{lightMode:'sun',sunAzimuth:59,sunElevation:-37},1],[{lightMode:'mirrors',sunAzimuth:59,sunElevation:-37,mirrorTilt:12},1]];
+  const rows=[];
+  for (const [scene,sweep] of scenes) {
+    const pixels=await probe(scene,sweep);
+    let missed=0,extra=0,lit=0,one=0,three=0,largest=0;
+    for (let i=4;i<pixels.length;i+=4) {
+      const [total,reference,roots]=pixels.slice(i,i+3),tolerance=1e-3*Math.max(reference,1e-2);
+      if (total<reference-tolerance) missed++;
+      if (total>reference+tolerance) extra++;
+      if (reference>0) lit++;
+      if (roots===1) one++;
+      if (roots===3) three++;
+      largest=Math.max(largest,Math.abs(total-reference)/Math.max(reference,1e-2));
+    }
+    rows.push({scene,sweep,fixture:[...pixels.slice(0,4)],missed,extra,lit,one,three,largest});
+  }
+  const blocked=await probe(card,0,0); // z = 0 is a structural ring: both panes are framed.
+  await test.info().attach('pane-pairs',{body:JSON.stringify({rows,blocked:[...blocked.slice(0,4)]}),contentType:'application/json'});
+  const [total,reference,roots,constructedSum]=rows[0].fixture;
+  expect(constructedSum).toBeGreaterThan(0.6);
+  expect(Math.abs(total/constructedSum-1)).toBeLessThan(1e-3);
+  expect(Math.abs(reference/constructedSum-1)).toBeLessThan(1e-3);
+  expect(roots).toBe(3);
+  expect(blocked[0]).toBe(0);
+  expect(blocked[1]).toBe(0);
+  expect(blocked[3]).toBe(0);
+  for (const row of rows) {
+    expect(row.missed,`reflections missed in ${JSON.stringify(row.scene)}`).toBe(0);
+    expect(row.extra,`reflections added in ${JSON.stringify(row.scene)}`).toBe(0);
+  }
+  // The solar disk straddles the caustic at the receiver: some directions
+  // keep the close pair, others a single root. Receivers through the habitat
+  // include single- and triple-root cases of the direct beam.
+  expect(rows[0].three).toBeGreaterThan(2000);
+  expect(rows[0].one).toBeGreaterThan(1000);
+  for (const row of rows.slice(1,3)) {expect(row.one).toBeGreaterThan(100);expect(row.three).toBeGreaterThan(100);}
+  for (const row of rows.slice(1)) expect(row.lit).toBeGreaterThan(500);
+});
