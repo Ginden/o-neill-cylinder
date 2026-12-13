@@ -86,7 +86,7 @@ keeps rendering.
 | --- | --- |
 | `npm run check` | Lint, unit tests (physics, optics, Mie, weather), type check, production build |
 | `npm run test:browser` | Playwright tests: shader correctness, estimator checks, interface flows |
-| `npm run test:render` | The filter and cloud subset of the browser tests (seconds) |
+| `npm run test:render` | Browser tests tagged `@render`: the cloudy depth guide, the denoiser on noisy fog over hidden geometry and on a material edge (seconds) |
 | `npm run preview` | Serve the production build |
 | `node scripts/benchmark.mjs` | Measure samples/s, UI cadence and input-to-preview latency (see below) |
 | `node scripts/profile-gpu.mjs <mode>` | Pass GPU timings, cold compile and atlas checks; run one renderer at a time (same environment as benchmark) |

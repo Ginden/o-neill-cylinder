@@ -3,7 +3,7 @@ import { openIsolatedPage } from './isolated';
 
 // Noisy fog in front of varied, invisible geometry: crowns, panes and terrain
 // at different depths and normals behind an opaque medium.
-test('filters noisy fog without inheriting hidden surface edges', async ({ page }) => {
+test('filters noisy fog without inheriting hidden surface edges', { tag: '@render' }, async ({ page }) => {
   await openIsolatedPage(page);
   const result = await page.evaluate(async () => {
     const threeModule = '/node_modules/three/build/three.module.js', filterModule = '/src/render/postprocess.ts';
@@ -71,7 +71,7 @@ test('filters noisy fog without inheriting hidden surface edges', async ({ page 
   expect(result.maximumColorError).toBeLessThan(0.08);
 });
 
-test('cloud filtering depth follows Beer–Lambert visibility instead of obscured geometry', async ({ page }) => {
+test('cloud filtering depth follows Beer–Lambert visibility instead of obscured geometry', { tag: '@render' }, async ({ page }) => {
   await openIsolatedPage(page);
   const result = await page.evaluate(async () => {
     const threeModule = '/node_modules/three/build/three.module.js', THREE = await import(threeModule);

@@ -119,7 +119,8 @@ const filterCases:[FilterCase,string][]=[
   ['speckle','smooths a noisy pixel in color and luminance within its material'],
   ['edges','keeps pane color separate from neighboring land']
 ];
-for(const [kind,title] of filterCases) test(title,async({page})=>{
+// Only the material-boundary case is in the fast `@render` selection.
+for(const [kind,title] of filterCases) test(title,kind==='edges' ? {tag:'@render'} : {},async({page})=>{
   await openIsolatedPage(page);
   const result=await page.evaluate(async(kind)=>{
     const threeModule='/node_modules/three/build/three.module.js',filterModule='/src/render/postprocess.ts',colorModule='/src/render/color.ts';

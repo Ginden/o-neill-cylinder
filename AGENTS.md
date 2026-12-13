@@ -13,7 +13,7 @@ O'Neill Atmosphere Lab: a browser spectral path tracer (WebGL2 via three.js, no 
 | `npx vitest run tests/optics.test.ts -t 'name'` | One unit test file / test |
 | `npm run test:browser` | Playwright browser tests on SwiftShader (starts or reuses the dev server on 5173) |
 | `npx playwright test tests/browser/transport.spec.ts -g 'title'` | One browser test |
-| `npm run test:render` | Fast filter/cloud subset of the browser tests |
+| `npm run test:render` | Fast shader fixtures: browser tests tagged `{ tag: '@render' }` (cloud depth guide, denoiser on fog and on a material edge); tag new fast fixtures the same way |
 | `node scripts/profile-gpu.mjs <mode>` | Pass timings, cache scheduling, idle and atlas checks (`compile`, `perf`, `cache`, `idle`, `extra`, `correct`); same environment as benchmark; one GPU renderer at a time |
 | `node scripts/benchmark.mjs` | samples/s and UI cadence on a real GPU (see README for env vars) |
 
