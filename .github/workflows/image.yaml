@@ -47,11 +47,12 @@ jobs:
           images: ${{ env.REGISTRY_HOST }}/${{ github.repository }}
           labels: |
             org.opencontainers.image.created=${{ steps.version.outputs.created }}
-            org.opencontainers.image.title=cyllinder-atmosphere
-            org.opencontainers.image.description=Configurable colour-coded map visualiser for CSV and Excel data
+            org.opencontainers.image.title=O'Neill Atmosphere Lab
+            org.opencontainers.image.description=Browser spectral path tracer for the light inside a rotating O'Neill cylinder habitat, with a coarse moist-convection weather model
             org.opencontainers.image.licenses=MIT
           tags: |
             type=raw,value=${{ steps.version.outputs.version }}
+            type=sha,format=long
             type=ref,event=branch
             type=raw,value=latest
 
