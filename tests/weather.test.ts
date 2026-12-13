@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaults } from '../src/settings';
+import { isWindow } from '../src/physics';
+import { defaults, type Settings } from '../src/settings';
 import { WeatherSolver } from '../src/weather/solver';
 
 describe('moist convection solver', () => {
@@ -187,7 +188,53 @@ describe('moist convection solver', () => {
   });
 });
 
+/** Cells of the deepest surface ring whose whole footprint projects onto
+ * land or onto glass, by the angles of its four corners. */
+function surfaceRing(solver: WeatherSolver) {
+  const s = solver.settings, land: number[] = [], pane: number[] = [];
+  for (let i = 0; i < solver.count; i++) {
+    if (!solver.active[i]) continue;
+    const px = (i % solver.nx + 0.5) * solver.dx - s.radius * 1000, py = (Math.floor(i / solver.nx) % solver.ny + 0.5) * solver.dy - s.radius * 1000;
+    if (s.radius * 1000 - Math.hypot(px, py) > solver.dx * 0.6) continue;
+    const corners = [[-1,-1],[-1,1],[1,-1],[1,1]].map(([a,b]) => isWindow(Math.atan2(py + b * solver.dy / 2, px + a * solver.dx / 2), s.windowFraction));
+    if (corners.every(Boolean)) pane.push(i);
+    else if (!corners.some(Boolean)) land.push(i);
+  }
+  return { land, pane };
+}
+const angle = (solver: WeatherSolver, i: number) => Math.atan2(
+  (Math.floor(i / solver.nx) % solver.ny + 0.5) * solver.dy - solver.settings.radius * 1000,
+  (i % solver.nx + 0.5) * solver.dx - solver.settings.radius * 1000) * 180 / Math.PI;
+
 describe('surface forcing', () => {
+  it('heats sunlit land only, and evaporates from land but never from panes', () => {
+    // A direct Sun at azimuth 90° shines through the window at 90° onto the
+    // land strip at −90°; the strips at 30° and 150° face away from it.
+    const settings: Settings = { ...defaults, clouds:true, lightMode:'sun', sunAzimuth:90, sunElevation:30 };
+    const solver = new WeatherSolver(settings), { land, pane } = surfaceRing(solver);
+    expect(pane.length).toBeGreaterThan(20);
+    for (const i of pane) {expect(solver.surface[i]).toBe(0);expect(solver.heat[i]).toBe(0);}
+    for (const i of land) expect(solver.surface[i]).toBeGreaterThan(0.5);
+    const lit = land.filter(i => Math.abs(angle(solver, i) + 90) < 20), shaded = land.filter(i => Math.abs(angle(solver, i) - 30) < 20);
+    expect(lit.length).toBeGreaterThan(20);expect(shaded.length).toBeGreaterThan(20);
+    expect(lit.filter(i => solver.heat[i] > 0).length).toBeGreaterThan(lit.length * 0.8);
+    for (const i of shaded) expect(solver.heat[i]).toBe(0);
+    // Zero solar power removes heating, not the land's water source.
+    const dark = new WeatherSolver({ ...settings, solarPower:0 });
+    expect(dark.heat.every(v => v === 0)).toBe(true);
+    expect(dark.surface).toEqual(solver.surface);
+  });
+  it('adds vapor in darkness above land and none above the panes', () => {
+    const solver = new WeatherSolver({ ...defaults, clouds:true, solarPower:0, gravity:0, wind:0, humidity:0 });
+    const { land, pane } = surfaceRing(solver);
+    solver.step(2);
+    for (const i of pane) expect(solver.vapor[i]).toBe(0);
+    for (const i of land) expect(solver.vapor[i]).toBeGreaterThan(0);
+    const without = new WeatherSolver({ ...defaults, clouds:true, solarPower:0, gravity:0, wind:0, humidity:0, evaporation:0 });
+    without.step(2);
+    expect(without.vapor.every(v => v === 0)).toBe(true);
+  });
+
   it('rebuilds sunlight geometry for each experiment, with no carry-over between resets', () => {
     const humid = { ...defaults, clouds:true, humidity:78 };
     const changed = [{ ...humid, sunAzimuth:0, sunElevation:45, mirrorTilt:10 }, { ...humid, lightMode:'sun' as const, sunAzimuth:30, sunElevation:70 }];

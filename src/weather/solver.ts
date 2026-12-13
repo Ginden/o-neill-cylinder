@@ -1,7 +1,7 @@
 import type { Settings } from '../settings';
 import {
   angularVelocity, backgroundAt, directIllumination, EARTH_GRAVITY,
-  equilibrate, HEAT_CAPACITY, saturationMixingRatio, seededRandom, sunlightRoutes
+  equilibrate, HEAT_CAPACITY, isWindow, saturationMixingRatio, seededRandom, sunlightRoutes
 } from '../physics';
 
 export interface WeatherStats {
@@ -84,9 +84,16 @@ export class WeatherSolver {
           this.vapor[i] = settings.pressure > 0 ? mixedVapor * (0.97 + random() * 0.06) : 0;
           this.temperature[i] = (random() - 0.5) * 0.3;
           const nearWall = Math.max(0, 1 - (settings.radius * 1000 - r) / (this.dx * 1.8));
-          this.surface[i] = nearWall;
-          if (nearWall > 0) this.heat[i] = nearWall * directIllumination([px / 1000, py / 1000, pz / 1000], settings, routes)
-            * (0.5 + 0.5 * Math.sin(pz / 1100 + Math.atan2(py, px) * 5) ** 2);
+          // Heat and water come from the land strips, never from the panes:
+          // weight the layer by the land share of the cell's footprint on the
+          // wall. Heating follows direct sunlight on the ground beneath the
+          // cell; evaporation from moist land continues in darkness.
+          this.surface[i] = nearWall > 0 ? nearWall * this.landFraction(px, py) : 0;
+          if (this.surface[i] > 0) {
+            const ground = (settings.radius - 0.001) / (r / 1000);
+            this.heat[i] = this.surface[i] * directIllumination([px / 1000 * ground, py / 1000 * ground, pz / 1000], settings, routes)
+              * (0.5 + 0.5 * Math.sin(pz / 1100 + Math.atan2(py, px) * 5) ** 2);
+          }
           this.w[i] = settings.wind * Math.sin(Math.PI * (z + 0.5) / this.nz) * (1 - nearWall);
         }
       }
@@ -105,6 +112,16 @@ export class WeatherSolver {
     this.buildPressureMatrix();
     this.condense();
     this.project();
+  }
+
+  /** Share of land, not glass, in the wall angles a cell spans (5 × 5 samples). */
+  private landFraction(px: number, py: number) {
+    let land = 0;
+    for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) {
+      const theta = Math.atan2(py + (b - 2) / 5 * this.dy, px + (a - 2) / 5 * this.dx);
+      if (!isWindow(theta, this.settings.windowFraction)) land++;
+    }
+    return land / 25;
   }
 
   private index(x: number, y: number, z: number) {

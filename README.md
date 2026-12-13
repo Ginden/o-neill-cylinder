@@ -360,10 +360,15 @@ simulated interval is fully substepped, with no silent substep cap.
   using matching divergence and gradient operators with closed wall fluxes;
 - buoyancy in the centrifugal gravity field, including vapor and liquid
   water; Coriolis force;
-- heating and evaporation at sunlit ground. Direct sunlight follows the
+- heating and evaporation from the land strips in a layer about 1.8 cells
+  deep along the wall. Each cell is weighted by the land share of the wall it
+  spans, so panes supply neither heat nor water. Heating is proportional to
+  direct sunlight on the ground beneath the cell. That sunlight follows the
   renderer's routes for the Sun's centre (`routeThroughput()` in
-  `src/physics.ts`, `openRoutes` in the shader): a pane, then the exterior path
-  with the hull, endcaps and mirror faces as blockers;
+  `src/physics.ts`, `openRoutes` in the shader): a pane, then the exterior path,
+  with the hull, endcaps and mirror faces as blockers. Evaporation is a
+  constant moist-land source limited by the vapor deficit, so it continues in
+  darkness and with zero solar power;
 - saturation adjustment that conserves water and moist static energy.
 
 The pressure solve uses conjugate gradients on a precomputed sparse matrix,
