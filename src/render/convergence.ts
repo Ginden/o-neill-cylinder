@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { compileScene } from './compile';
 import shader from './shaders/convergence.glsl?raw';
 
-export type StopReason='converged'|'limit'|null;
+/** `complete`: a deterministic diagnostic image, final after one evaluation. */
+export type StopReason='converged'|'limit'|'complete'|null;
 const MIN_SAMPLES=128,INTERVAL=32,SAMPLE_LIMIT=2048,RELATIVE_ERROR=0.01;
 
 /** An image-error estimate, not a certificate that a stochastic lighting cache

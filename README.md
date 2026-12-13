@@ -78,7 +78,9 @@ raw sampling noise.
 converged” is enabled in Display by default. The status distinguishes a
 settled image from reaching its sample limit; camera and physical setting
 changes resume rendering. Disable it for longer measurements. Live weather
-keeps rendering.
+keeps rendering. Diagnostic layers are deterministic (each pixel is a fixed
+quadrature along its central ray), so one complete image is final until the
+camera, image size, layer or field changes.
 
 ## Development
 

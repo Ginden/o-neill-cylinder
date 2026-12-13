@@ -59,7 +59,14 @@ export class HabitatRenderer {
   private band=0;
   private bands=1;
   get sampleInProgress() { return this.band>0; }
-  get stopReason() {return this.settings.stopWhenConverged && !this.liveWeather && this.mode==='path' && !this.band ? this.convergence.reason : null;}
+  get stopReason() {
+    return this.settings.stopWhenConverged && !this.liveWeather && this.mode==='path' && !this.band
+      ? this.diagnosticComplete ? 'complete' : this.convergence.reason : null;
+  }
+  /** Diagnostic layers evaluate each pixel at its centre with fixed quadrature
+   * and read no random sample or history: one complete image is final for its
+   * camera, resolution, layer and field (all of which reset accumulation). */
+  private diagnosticComplete=false;
   get canSubmitGpuWork() {return this.stopReason===null && this.work.available>0;}
   private readonly previousCamera = new THREE.Matrix4();
   private physicalState='';
@@ -219,7 +226,7 @@ export class HabitatRenderer {
   }
 
   setWeather(snapshot: WeatherSnapshot) {
-    if (this.convergence.reason) this.resetAccumulation();
+    if (this.convergence.reason || this.diagnosticComplete) this.resetAccumulation();
     this.cloudMass=snapshot.stats.cloudMass;
     this.material.uniforms.uClouds.value=this.settings.clouds && this.cloudMass>0;
     this.updateBands(this.targets[0].width,this.targets[0].height);
@@ -319,7 +326,7 @@ export class HabitatRenderer {
     for (const texture of this.diffusionTextures) texture.needsUpdate=true;
   }
 
-  private resetAccumulation() {this.samples=0;this.historySamples=0;this.band=0;this.convergence.reset();this.exposureMeter.invalidate();this.guidesDirty=true;this.accumulation++;}
+  private resetAccumulation() {this.diagnosticComplete=false;this.samples=0;this.historySamples=0;this.band=0;this.convergence.reset();this.exposureMeter.invalidate();this.guidesDirty=true;this.accumulation++;}
 
   /** The cache holds only scattered light from clouds. */
   private get cacheActive() {
@@ -535,7 +542,8 @@ export class HabitatRenderer {
       this.display.show(this.renderer,target,this.guideTarget,history+1,this.samples+1);this.presentable=true;
       this.historySamples=history+1;
       this.samples++;
-      void this.convergence.check(this.renderer,target,history+1,this.settings.stopWhenConverged && !warming,!cacheActive);
+      if (natural) void this.convergence.check(this.renderer,target,history+1,this.settings.stopWhenConverged && !warming,!cacheActive);
+      else this.diagnosticComplete=true;
       complete=true;
     });
     return complete;

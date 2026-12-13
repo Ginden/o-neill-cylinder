@@ -97,20 +97,55 @@ test('a static sample limit drains GPU work, redraws display settings, and never
   expect(results.live.reason).toBeNull();
 });
 
-test('deterministic diagnostics stop without waiting for a surface atlas they never fill',async({page})=>{
+test('a static diagnostic is final after one complete image and redrawn when an input changes',async({page})=>{
   await openIsolatedPage(page);
   const result=await page.evaluate(async()=>{
-    const rendererModule='/src/render/renderer.ts',settingsModule='/src/settings.ts';
-    const {HabitatRenderer}=await import(rendererModule),{defaults}=await import(settingsModule);
-    const h=new HabitatRenderer(document.createElement('canvas'),{...defaults,paused:true,diagnostic:'density',adaptiveExposure:false});
-    h.resize(48,32,'fast',1);
-    while(!h.stopReason){h.render();await new Promise<void>(resolve=>setTimeout(resolve,0));}
-    const result={reason:h.stopReason,samples:h.samples,surfaceSamples:h.surfaceSample,error:h.renderer.getContext().getError()};h.dispose();return result;
+    const rendererModule='/src/render/renderer.ts',settingsModule='/src/settings.ts',solverModule='/src/weather/solver.ts',transportModule='/src/weather/transport.ts';
+    const {HabitatRenderer}=await import(rendererModule),{defaults,presets}=await import(settingsModule);
+    const {WeatherSolver}=await import(solverModule),{prepareWeather}=await import(transportModule);
+    const settings={...defaults,...presets['Humid afternoon'],paused:true,diagnostic:'density',adaptiveExposure:false};
+    const h=new HabitatRenderer(document.createElement('canvas'),settings);
+    h.resize(160,96,'fast',1);
+    let cameraDraws=0,readbacks=0;const draw=h.renderer.render.bind(h.renderer),read=h.renderer.readRenderTargetPixelsAsync.bind(h.renderer);
+    h.renderer.render=(...args:Parameters<typeof draw>)=>{if(args[0]===h.cameraPrograms.scene)cameraDraws++;return draw(...args);};
+    h.renderer.readRenderTargetPixelsAsync=(...args:Parameters<typeof read>)=>{readbacks++;return read(...args);};
+    const tick=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
+    async function settle(change:()=>void){
+      const start={draws:cameraDraws,readbacks,accumulation:h.accumulation};
+      change();
+      // Four bands per image (80 × 48 traced pixels keep the fixed band count).
+      h.work.camera.observe=()=>{};h.bands=4;
+      // The first render sees a moved camera, so check the stop only after it.
+      do {h.render();await tick();} while(!h.stopReason);
+      while(h.work.size){h.work.poll();await tick();}
+      const stopped={reason:h.stopReason,samples:h.samples,draws:cameraDraws-start.draws,readbacks:readbacks-start.readbacks,reset:h.accumulation>start.accumulation};
+      for(let i=0;i<8;i++){h.render();await tick();}
+      return {...stopped,idleDraws:cameraDraws-start.draws-stopped.draws};
+    }
+    const initial=await settle(()=>{});
+    const moved=await settle(()=>{h.camera.position.x+=0.05;});
+    const resized=await settle(()=>h.resize(128,96,'fast',1));
+    const layer=await settle(()=>h.apply({...settings,diagnostic:'cloud'}));
+    // A paused field that evolved further (the last snapshot of a live run).
+    const field={...new WeatherSolver(settings).snapshot(),revision:1};
+    const evolved=await settle(()=>h.setWeather(prepareWeather(field,settings,h.transportOptics)));
+    const live=h.stopReason;
+    h.apply({...settings,diagnostic:'cloud',stopWhenConverged:false});
+    const continuous=h.samples;for(let i=0;i<24;i++){h.render();await tick();}
+    const benchmark={reason:h.stopReason,samples:h.samples-continuous};
+    const error=h.renderer.getContext().getError();h.dispose();
+    return {initial,moved,resized,layer,evolved,live,benchmark,error};
   });
-  expect(result.reason).toBe('converged');
-  expect(result.samples).toBeLessThan(2048);
-  expect(result.surfaceSamples).toBe(0);
   expect(result.error).toBe(0);
+  expect(result.initial).toMatchObject({reason:'complete',samples:1,draws:4,readbacks:0,idleDraws:0});
+  // Each change discards the final image and draws one fresh image in four bands.
+  for(const view of [result.moved,result.resized,result.layer,result.evolved]) {
+    expect(view).toEqual({reason:'complete',samples:1,draws:4,readbacks:0,reset:true,idleDraws:0});
+  }
+  expect(result.live).toBe('complete');
+  // Benchmarks opt out of stopping and keep drawing the diagnostic.
+  expect(result.benchmark.reason).toBeNull();
+  expect(result.benchmark.samples).toBeGreaterThan(0);
 });
 
 test('a paused cloud cache uses the sample limit instead of claiming independent camera noise',async({page})=>{

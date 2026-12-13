@@ -207,6 +207,8 @@ function start() {
     element<HTMLButtonElement>('snapshot').disabled = !renderer.stats.presentable;
     if (renderer.stats.raySize) element('render-state').textContent=renderer.stats.preparing
       ? renderer.stats.preparing==='shaders' ? 'Compiling path tracer…' : 'Preparing atmosphere…'
+      : renderer.stats.stopReason==='complete'
+      ? 'Diagnostic view · complete'
       : renderer.stats.stopReason
       ? `${renderer.stats.stopReason==='converged' ? 'Converged' : 'Sample limit'} · ${renderer.stats.samples.toLocaleString()} samples`
       : settings.diagnostic==='natural' && renderer.stats.mode==='path'
