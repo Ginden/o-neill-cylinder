@@ -35,6 +35,8 @@ export class GpuWorkQueue {
   externalTiming=false;
   private preferSurface=false;
   onMeasured:((kind:WorkKind,milliseconds:number,pixels:number)=>void)|null=null;
+  /** Work whose timing a GPU clock reset invalidated; it is never measured. */
+  onDiscarded:((kind:WorkKind,pixels:number)=>void)|null=null;
   activeWork:{kind:WorkKind;pixels:number}|null=null;
   private readonly pending:Submission[]=[];
   private readonly queries:Submission[]=[];
@@ -45,6 +47,8 @@ export class GpuWorkQueue {
   record(kind:WorkKind,ms:number,pixels:number) {if (kind!=='preview') this[kind].observe(ms,pixels);}
   get size() {return this.pending.length;}
   get available() {return 2-this.pending.length;}
+  /** No fence or timer query outstanding: every submission was measured or discarded. */
+  get drained() {return !this.pending.length && !this.queries.length;}
   poll() {
     const gl=this.gl;
     while (this.pending.length) {
@@ -60,6 +64,7 @@ export class GpuWorkQueue {
     const disjoint=this.timer && this.queries.length && gl.getParameter(this.timer.GPU_DISJOINT_EXT);
     if (disjoint) for (const job of [...this.pending,...this.queries]) {
       for (const segment of job.segments) gl.deleteQuery(segment.query);
+      if (!job.discard) this.onDiscarded?.(job.kind,job.pixels);
       job.segments.length=0;job.discard=true;
     }
     for (let i=0;i<this.queries.length;) {
@@ -114,4 +119,31 @@ export class GpuWorkQueue {
     for (const job of [...this.pending,...this.queries]) for (const segment of job.segments) this.gl.deleteQuery(segment.query);
     this.pending.length=this.queries.length=0;
   }
+}
+
+export interface IntervalTiming {milliseconds:number;pixels:number;discardedPixels:number;measurements:number}
+
+/** GPU time of one work kind over a benchmark interval. Benchmarks divide by
+ * the work they expect, so a timing the queue discarded after a clock reset
+ * would otherwise count as free work. `finish` requires a drained queue,
+ * rejects any discarded or untimed work, and scales by timed pixels, since
+ * adaptive band counts make the number of callbacks meaningless and the
+ * interval can end with bands of the next sample already timed. */
+export function timeInterval(queue:GpuWorkQueue,kind:WorkKind) {
+  const timing:IntervalTiming={milliseconds:0,pixels:0,discardedPixels:0,measurements:0};
+  queue.onMeasured=(measured,milliseconds,pixels)=>{
+    if (measured===kind) {timing.milliseconds+=milliseconds;timing.pixels+=pixels;timing.measurements++;}
+  };
+  queue.onDiscarded=(discarded,pixels)=>{if (discarded===kind) timing.discardedPixels+=pixels;};
+  return {
+    timing,
+    /** Milliseconds per `unitPixels` (one complete sample) for `expectedPixels` of submitted work. */
+    finish(expectedPixels:number,unitPixels:number) {
+      queue.onMeasured=queue.onDiscarded=null;
+      if (!queue.drained) throw new Error('Finish a timed interval only after the GPU queue drains.');
+      if (timing.discardedPixels) return {...timing,complete:false as const,reason:`${timing.discardedPixels} ${kind} pixels lost their timing to a GPU clock reset`};
+      if (timing.pixels<expectedPixels) return {...timing,complete:false as const,reason:`${timing.pixels} of ${expectedPixels} ${kind} pixels were timed`};
+      return {...timing,complete:true as const,perUnit:timing.milliseconds*unitPixels/timing.pixels};
+    }
+  };
 }

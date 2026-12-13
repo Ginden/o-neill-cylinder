@@ -34,3 +34,26 @@ interval. Adaptive band counts make a fixed callback count unreliable.
 - Retain the queue's ability to discard bad timings and adapt to the next
   good ones. On a normal hardware run, check timed coverage for both
   comparisons after the queue drains.
+
+## Resolution (2026-12-13)
+
+`GpuWorkQueue` reports work whose timing a clock reset invalidated through
+`onDiscarded` and exposes `drained`. The shared `timeInterval(queue, kind)`
+in `src/render/gpu-work.ts` sums timed milliseconds and pixels for one work
+kind; `finish(expected, unit)` requires a drained queue and returns an
+incomplete result if any camera pixel was discarded or fewer pixels were
+timed than submitted for the interval. Complete intervals report time per
+`unit` pixels (one sample) from timed pixels, so adaptive band counts and
+bands of the next sample timed before the loop stops no longer skew it.
+Both comparison scripts use it, repeat an incomplete interval up to three
+times and then fail; their output adds `timedCoverage` and `attempts`.
+
+Unit tests (`tests/gpu-work.test.ts`) replay the card's simulated driver:
+the reset at pair 32 is rejected (62 measurements, 2 discarded frames, the
+old 11.625 ms figure), the reset-free run gives exactly 12 ms; a warm-up
+reset followed by changing band counts (one band at 12 ms, then two half
+bands at 6 ms, ending with half of the next sample timed) gives 12 ms; an
+undrained queue throws and an untimed band is rejected. The existing reset
+test still shows the queue discarding bad timings and adapting afterwards.
+Pending: timed coverage on a normal hardware run of both comparisons
+(hardware benchmarks are deferred).
