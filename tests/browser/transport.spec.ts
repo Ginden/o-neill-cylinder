@@ -1,5 +1,5 @@
 import {openIsolatedPage} from './isolated';
-import { expect,test } from '@playwright/test';
+import { expect,test,type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { rayleighPerKm } from '../../src/physics';
 
@@ -250,4 +250,88 @@ test('finds pane reflections of sunlight that obey the law of reflection and foc
   expect(result.wall).toBeLessThan(1e-6);
   expect(result.reflection).toBeLessThan(1e-3);
   expect(result.focus).toBeLessThan(1e-2);
+});
+
+// Renders `main` (with the transport shaders and the uniforms of a renderer for
+// each settings object) into a size × size float target per settings object.
+async function routeProbe(page:Page,overrides:Record<string,unknown>[],main:string,size:number,extra:Record<string,number[]>={}) {
+  const files=['common','landscape','surface','geometry','spectrum','coefficients','cache','transport'];
+  const source=(await Promise.all(files.map(file=>readFile(`src/render/shaders/${file}.glsl`,'utf8')))).join('\n');
+  await openIsolatedPage(page);
+  return page.evaluate(async({source,overrides,main,size,extra})=>{
+    const threeModule='/node_modules/three/build/three.module.js',rendererModule='/src/render/renderer.ts',settingsModule='/src/settings.ts';
+    const THREE=await import(threeModule),{HabitatRenderer}=await import(rendererModule),{defaults}=await import(settingsModule);
+    const results:number[][]=[];
+    for (const override of overrides) {
+      const habitat=new HabitatRenderer(document.createElement('canvas'),{...defaults,clouds:false,...override});
+      const uniforms:Record<string,{value:unknown}>={...habitat.material.uniforms};
+      for (const [key,value] of Object.entries(extra)) uniforms[key]={value:new THREE.Vector3(...value)};
+      const target=new THREE.WebGLRenderTarget(size,size,{type:THREE.FloatType,depthBuffer:false});
+      const material=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,uniforms,
+        vertexShader:'void main(){gl_Position=vec4(position.xy,0,1);}',fragmentShader:source+'\nout vec4 outColor;\n'+main});
+      const plane=new THREE.PlaneGeometry(2,2),scene=new THREE.Scene();scene.add(new THREE.Mesh(plane,material));
+      habitat.renderer.setRenderTarget(target);habitat.renderer.render(scene,new THREE.Camera());
+      const pixels=new Float32Array(size*size*4);habitat.renderer.readRenderTargetPixels(target,0,0,size,size,pixels);
+      const error=habitat.renderer.getContext().getError();
+      material.dispose();plane.dispose();target.dispose();habitat.dispose();
+      if (error) throw new Error(`GL error ${error}`);
+      results.push([...pixels]);
+    }
+    return results;
+  },{source,overrides,main,size,extra});
+}
+
+test('selects every clear mirror route across the solar disk despite float reflections',async({page})=>{
+  // Source 2 is the +Y panel. An independent one-bounce walk decides whether
+  // sunlight sampled on the disk reaches the receiver through a pane by that
+  // panel's front face; route selection must agree with it ray by ray.
+  const tilts=[0,27,28,29,30],size=128;
+  const main=`
+    uniform vec3 uReceiver;
+    uniform vec3 uSweep;
+    void main(){
+      uint i=uint(gl_FragCoord.x)+uint(gl_FragCoord.y)*${size}u;
+      rngState=i*9781u+0x68bc21ebu;
+      vec3 p=uReceiver;
+      if (uSweep.x>0.5) {
+        uint seed=rngState;rngState=i*7919u+0x2545f491u;
+        float r=uRadius*0.9*sqrt(randomValue()),a=2.0*PI*randomValue(),z=(randomValue()-0.5)*uLength*0.9;
+        p=vec3(r*cos(a),r*sin(a),z);rngState=seed;
+      }
+      vec3 sun=solarSample();
+      int count;vec4 routes=openRoutes(p,sun,count);
+      vec3 toward=reflect(sun,uMirrorNormal[1]);
+      vec3 opening=p+toward*boundaryDistance(p,toward),q=opening+toward*(EPS*4.0);
+      float hit=mirrorHit(q,toward,1);
+      bool clear=windowOpening(opening) && abs(length(opening.xy)-uRadius)<0.001 && hit<1e19 && dot(toward,uMirrorNormal[1])>0.0
+        && shellHit(q,toward)>hit && mirrorHit(q,toward,0)>hit && mirrorHit(q,toward,2)>hit;
+      vec3 r=q+toward*hit+sun*(EPS*4.0);
+      clear=clear && shellHit(r,sun)>1e19 && mirrorHit(r,sun,0)>1e19 && mirrorHit(r,sun,1)>1e19 && mirrorHit(r,sun,2)>1e19;
+      outColor=vec4(i==0u ? -1.0 : routes.z,clear ? 1.0 : 0.0,0.0,1.0);
+    }`;
+  const run=async(sweep:number)=>(await routeProbe(page,tilts.map(mirrorTilt=>({mirrorTilt})),main,size,{uReceiver:[0,-3.5,0.5],uSweep:[sweep,0,0]})).map(pixels=>{
+    let rejected=0,accepted=0,open=0,clear=0,weight=0;
+    for (let i=0;i<pixels.length;i+=4) {
+      if (pixels[i]<0) continue;
+      const selected=pixels[i]>0,valid=pixels[i+1]>0.5;
+      if (valid) clear++;
+      if (selected) {open++;weight=Math.max(weight,Math.abs(pixels[i]-0.9));}
+      if (valid && !selected) rejected++;
+      if (selected && !valid) accepted++;
+    }
+    return {rejected,accepted,open,clear,weight};
+  });
+  const receiver=await run(0),sweep=await run(1);
+  await test.info().attach('mirror-routes',{body:JSON.stringify({tilts,receiver,sweep}),contentType:'application/json'});
+  for (const [k,tilt] of tilts.entries()) {
+    expect(receiver[k].rejected,`valid rays rejected at ${tilt}°`).toBe(0);
+    expect(receiver[k].accepted,`blocked rays accepted at ${tilt}°`).toBe(0);
+    expect(receiver[k].weight).toBeLessThan(1e-6); // Mirror reflectivity, nothing else.
+    expect(sweep[k].rejected+sweep[k].accepted,`mismatches across receivers at ${tilt}°`).toBe(0);
+  }
+  // The clear disk at the card's receiver; at 30° no +Y route reaches it.
+  expect(receiver[2].clear).toBe(size*size-1);
+  expect(receiver[4].clear).toBe(0);
+  // Receivers across the habitat cover open and blocked routes alike.
+  for (const k of [0,2,3]) {expect(sweep[k].clear).toBeGreaterThan(200);expect(sweep[k].clear).toBeLessThan(size*size-200);}
 });

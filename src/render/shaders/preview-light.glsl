@@ -16,8 +16,9 @@ void main() {
     vec3 exit=p+direction*distance;
     if (!windowOpening(exit)) continue;
     vec3 outsidePoint=exit+direction*0.001,outsideDirection=direction;
-    float exterior=exteriorPath(outsidePoint,outsideDirection);
-    if (exterior==0.0 || dot(outsideDirection,uSun)<0.999999) continue;
+    int mirrors;
+    float exterior=exteriorPath(outsidePoint,outsideDirection,mirrors);
+    if (exterior==0.0 || mirrors!=source) continue;
     float column=0.0;
     if (uAtmosphere) for(int i=0;i<8;i++) column+=airDensity(p+direction*distance*(float(i)+0.5)/8.0)*distance/8.0;
     vec4 reflectance,transmittance;

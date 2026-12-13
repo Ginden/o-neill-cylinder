@@ -193,13 +193,19 @@ void normalizePath(inout vec4 beta,inout vec4 ru) {
 // and a pane. The analytic hull decides which routes can carry a sampled solar
 // direction to p; terrain, media and glass losses are applied afterwards. A
 // closed route contributes nothing, so sampling only open routes is unbiased.
+// A route is open when the exterior walk meets exactly its mirror (none for the
+// direct route) and then leaves. Comparing the final direction with the Sun
+// instead rejected clear routes: two float reflections shorten the vector by
+// several 1e-7.
 vec3 routeDirection(int source,vec3 sun) {return source==0 ? sun : reflect(sun,uMirrorNormal[source-1]);}
-float routeWeight(vec3 p,vec3 direction,vec3 sun) {
+float routeWeight(vec3 p,int source,vec3 sun) {
+  vec3 direction=routeDirection(source,sun);
   vec3 opening=p+direction*boundaryDistance(p,direction);
   if (!windowOpening(opening) || abs(length(opening.xy)-uRadius)>0.001) return 0.0;
   vec3 outside=opening+direction*(EPS*4.0),leaving=direction;
-  float weight=exteriorPath(outside,leaving);
-  return dot(leaving,sun)<0.9999999 ? 0.0 : weight;
+  int mirrors;
+  float weight=exteriorPath(outside,leaving,mirrors);
+  return mirrors==source ? weight : 0.0;
 }
 // Exterior throughput of each route (x: direct, yzw: mirrors) and the number open.
 vec4 openRoutes(vec3 p,vec3 sun,out int count) {
@@ -207,7 +213,7 @@ vec4 openRoutes(vec3 p,vec3 sun,out int count) {
   count=0;
   for (int source=0;source<4;source++) {
     if (source>uMirrorCount) break;
-    weights[source]=routeWeight(p,routeDirection(source,sun),sun);
+    weights[source]=routeWeight(p,source,sun);
     if (weights[source]>0.0) count++;
   }
   return weights;
@@ -266,7 +272,7 @@ float paneRoutes(vec3 p,vec3 sun,bool draw,out PaneRoute route) {
         // The reflected ray runs forward to p, through glass, lit along the route.
         vec3 point=vec3(wall*uRadius,p.z-length(offset)/across*reflected.z);
         if (dot(reflected.xy,offset)>0.0 && windowOpening(point)) {
-          float exterior=routeWeight(point-vec3(wall,0.0)*(EPS*4.0),toward,sun);
+          float exterior=routeWeight(point-vec3(wall,0.0)*(EPS*4.0),source,sun);
           if (exterior>0.0) {
             vec4 reflectance,transmittance;
             glassPlate(dot(wall,v.xy),reflectance,transmittance);

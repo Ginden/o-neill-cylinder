@@ -477,6 +477,11 @@ profile, the axis is at about 798 hPa.
   the reflected Sun at 16 land points (χ²/n = 1.4, 25 million samples each).
   The reflection points and focusing match a dense fan of reflected rays to
   0.1% (browser test for the GPU solver).
+- Mirror routes: route selection agrees ray by ray with an independent
+  one-bounce walk over 16,383 solar-disk directions at mirror offsets 0–30°,
+  at a fixed receiver and across the habitat. A route is identified by the
+  mirrors its exterior walk meets; comparing the final direction with the Sun
+  rejected up to 67% of clear rays after two float reflections.
 - The droplet phase function is sampled with its own normalized value as the
   density. Differencing the float32 CDF instead multiplied rare paths' weights
   by about 10⁸, which showed up as fireflies.

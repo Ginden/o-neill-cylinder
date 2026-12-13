@@ -182,8 +182,11 @@ float shellHit(vec3 p, vec3 d) {
 
 // Trace the actual exterior geometry, including the reflecting face and blockers.
 // Result contains throughput; outgoing direction can change at a mirror.
-float exteriorPath(inout vec3 p, inout vec3 d) {
+// `mirrors` lists the panels met in order, as base-4 digits of index + 1 (0:
+// none), so a route is identified exactly rather than by its final direction.
+float exteriorPath(inout vec3 p, inout vec3 d, out int mirrors) {
   float weight=1.0;
+  mirrors=0;
   for (int bounce=0;bounce<8;bounce++) {
     float closest=shellHit(p,d);
     int panel=-1;
@@ -198,6 +201,7 @@ float exteriorPath(inout vec3 p, inout vec3 d) {
     d=reflect(d,uMirrorNormal[panel]);
     p+=d*(EPS*4.0);
     weight*=uMirrorReflectivity;
+    mirrors=mirrors*4+panel+1;
   }
   return 0.0;
 }
