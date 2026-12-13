@@ -202,6 +202,12 @@ and surface work if a slow GPU cannot accept both.
   A conservative object-height pyramid bounds crowns and roofs, including
   footprints across cell edges and the angular seam. Rays skip space above
   these maxima; it does not replace object intersections or approximate light.
+  A second pyramid stores the maximum height and slope of the filtered
+  terrain over each cell. The terrain march skips cells it passes above and
+  elsewhere bounds each step by the slope, scaled by R/r because ground
+  coordinates measure arc length at the wall, without leaving the cell or
+  land strip. A fixed slope bound of 1.5 skipped ridges on narrow,
+  high-relief strips, where the baked surface reaches 2.6.
 - **Materials** are diffuse spectra defined at 440, 550 and 680 nm (assumed,
   not measured). The river is a rough dielectric mirror over dark water.
 - **Night**: settlements have 2 cd/m², 2800 K lamps; there are no stars.

@@ -195,7 +195,7 @@ export class HabitatRenderer {
     if (!prepareCompilation(this.renderer)) return;
     this.previewReady=false;this.supportReady=false;
     const preview=this.preview.compile(this.renderer,this.camera).then(()=>{this.previewReady=true;});
-    const bounds=this.preview.objectBounds.compile(this.renderer);
+    const bounds=Promise.all([this.preview.objectBounds.compile(this.renderer),this.preview.terrainBounds.compile(this.renderer)]);
     await Promise.all([preview,bounds]);
     // Let the already scheduled worker frame submit its first preview before
     // the heavier programs enter the driver's compilation queue.

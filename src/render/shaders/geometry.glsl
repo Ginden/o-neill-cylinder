@@ -33,9 +33,19 @@ void glassPlate(float cosine,out vec4 reflectance,out vec4 transmittance) {
   transmittance=0.5*(ts+tp);
 }
 
-// Bound on the baked terrain slope |∇h|. A heightfield cannot rise toward a ray
-// faster than TERRAIN_SLOPE × horizontal travel − vertical climb.
+// Shaders without the baked terrain pyramid (raw test fixtures) assume this
+// slope bound for |∇h|. It is not certified: relief, narrow strips and the
+// filtered atlas can exceed it. Production programs read uTerrainBounds.
 const float TERRAIN_SLOPE = 1.5;
+
+// Distance to the half-plane at polar angle offset delta from p's, if the ray
+// reaches it before limit (a straight line turns monotonically by under π).
+float angleCrossing(vec3 p,vec3 d,float cross,float delta,float limit) {
+  float s=sin(delta),c=cos(delta),denominator=c*cross-s*dot(p.xy,d.xy);
+  if (abs(denominator)<1e-12) return limit;
+  float crossing=dot(p.xy,p.xy)*s/denominator;
+  return crossing>=0.0 ? min(crossing,limit) : limit;
+}
 
 // Terrain exists only inside land sectors. Cross an intervening window in
 // one step, even when a nearly axial ray stays close to its terrace face.
@@ -44,11 +54,60 @@ float nextLandSector(vec3 p,vec3 d,float phase,float limit) {
   if (abs(cross)<1e-12) return limit;
   float halfWidth=(1.0-uWindowFraction)*0.5;
   float edge=cross>0.0 ? ceil(phase+halfWidth)-halfWidth : floor(phase-halfWidth)+halfWidth;
-  float delta=(edge-phase)*SECTOR_ANGLE,s=sin(delta),c=cos(delta);
-  float denominator=c*cross-s*dot(p.xy,d.xy);
-  if (abs(denominator)<1e-12) return limit;
-  float crossing=dot(p.xy,p.xy)*s/denominator;
-  return crossing>=0.0 ? min(crossing,limit) : limit;
+  return angleCrossing(p,d,cross,(edge-phase)*SECTOR_ANGLE,limit);
+}
+// Where the ray leaves the land sector containing p. Heights are continuous
+// only within a strip: the next strip starts behind a terrace face.
+float landSectorExit(vec3 p,vec3 d,float phase,float limit) {
+  float cross=p.x*d.y-p.y*d.x;
+  if (abs(cross)<1e-12) return limit;
+  float halfWidth=(1.0-uWindowFraction)*0.5,centre=floor(phase+0.5);
+  float delta=(centre+(cross>0.0 ? halfWidth : -halfWidth)-phase)*SECTOR_ANGLE;
+  return delta*cross<=0.0 ? 0.0 : angleCrossing(p,d,cross,delta,limit);
+}
+
+// How far a ray at q, `above` over the filtered terrain inside a land sector,
+// can advance without crossing it. The baked pyramid (object-bounds.ts) gives
+// each cell's maximum height and slope. A cell the ray passes above is skipped
+// to its exit; elsewhere the step stays inside the cell and is bounded by the
+// rate at which clearance can close:
+//   d(above)/dt ≥ −(v + k·√(1−v²)),  k = |∇h|·R/r,
+// where v is the outward radial speed. Ground coordinates measure arc length
+// at the wall, so angular travel at radius r < R moves them R/r faster. Along
+// a straight line v grows by at most 1/r per unit length, and limiting the
+// step to 5% of r keeps r ≥ 0.95 r.
+float terrainStep(vec3 q,vec3 d,float radius,float above,float limit) {
+  float slope=TERRAIN_SLOPE;
+#ifdef BAKED_TERRAIN
+  if (uTerrainBoundsLevels>0) {
+    ivec2 grid=uTerrainBoundsGrid;
+    // Terrain texel size; patch (i, j) spans texel centres i..i+1, j..j+1.
+    vec2 spacing=vec2(2.0*PI*uRadius,uLength)/vec2(grid.x,grid.y+1);
+    int level=int(clamp(floor(log2(max(1.0,4.0*above/min(spacing.x,spacing.y)))),0.0,float(uTerrainBoundsLevels-1)));
+    float cross=q.x*d.y-q.y*d.x;
+    vec2 at=(groundCoordinates(q)+vec2(0.0,uLength*0.5))/spacing-0.5;
+    // Bias forward so a point on a cell boundary reads the cell ahead.
+    at+=sign(vec2(cross,d.z))*1e-4;
+    at.x=mod(at.x,float(grid.x));
+    ivec2 cell=clamp(ivec2(floor(at)),ivec2(0),grid-1)>>level;
+    vec2 bound=texelFetch(uTerrainBounds,cell,level).rg;
+    vec2 low=vec2(cell<<level),high=min(vec2((cell+1)<<level),vec2(grid));
+    float edge=limit;
+    if (abs(cross)>1e-12) edge=angleCrossing(q,d,cross,((cross>0.0 ? high.x : low.x)-at.x)*spacing.x/uRadius,edge);
+    // The first and last at rows extend to the endcaps (clamped atlas).
+    if (d.z>1e-10 && high.y<float(grid.y)) edge=min(edge,max(0.0,(high.y-at.y)*spacing.y/d.z));
+    if (d.z<-1e-10 && low.y>0.0) edge=min(edge,max(0.0,(low.y-at.y)*spacing.y/d.z));
+    float top=uRadius-bound.r;
+    if (radius<top) return min(edge,emptyCylinderInterval(q,d,top,edge).y);
+    slope=bound.g;limit=edge;
+  }
+#endif
+  float reach=min(limit,0.05*radius);
+  float k=slope*uRadius/max(radius-reach,1e-6),v0=dot(d.xy,q.xy)/max(radius,1e-6);
+  float v1=min(1.0,v0+reach/max(radius-reach,1e-6)),peak=inversesqrt(1.0+k*k);
+  float approach=v0<=peak && peak<=v1 ? sqrt(1.0+k*k)
+    : max(v0+k*sqrt(max(0.0,1.0-v0*v0)),v1+k*sqrt(max(0.0,1.0-v1*v1)));
+  return approach>0.0 ? min(reach,above/approach) : reach;
 }
 
 float traceTerrain(vec3 p,vec3 d,float boundary) {
@@ -58,9 +117,13 @@ float traceTerrain(vec3 p,vec3 d,float boundary) {
   float t=0.0,previous=0.0;
   for (int i=0;i<4096;i++) {
     if (t>=enter && t<leave-EPS && t<boundary) {previous=t;t=min(leave,boundary);continue;}
+    // Steps never pass terrain, so reaching the analytic hull/endcap distance
+    // is open. Its rounded wall term must not start a bisection over the last
+    // (possibly kilometre-long) step and report terrain short of a window.
+    if (t>=boundary) return boundary;
     vec3 q=p+d*t;
     float above,sdf=baseDistance(q,above);
-    if (sdf<EPS || t>=boundary) {
+    if (sdf<EPS) {
       if (sdf<0.0) {
         float lo=previous,hi=t;
         for (int j=0;j<12;j++) {float mid=(lo+hi)*0.5,h;if (baseDistance(p+d*mid,h)>0.0) lo=mid;else hi=mid;}
@@ -71,16 +134,12 @@ float traceTerrain(vec3 p,vec3 d,float boundary) {
     previous=t;
     float radius=length(q.xy),phase=(atan(q.y,q.x)+PI*0.5)/SECTOR_ANGLE;
     float landDistance=radius*sin(((1.0-uWindowFraction)*0.5-abs(fract(phase+0.5)-0.5))*SECTOR_ANGLE);
-    if (landDistance<-EPS) {
-      // A radial ray changes angle by π across the axis. Stop at the empty
-      // core first, then resume at its far side with the new sector identity.
-      float limit=t<enter ? min(enter-t,boundary-t) : boundary-t;
-      t+=max(EPS*0.5,nextLandSector(q,d,phase,limit));continue;
-    }
-    float rise=-dot(d.xy,q.xy)/max(radius,1e-6);
-    float approach=max(TERRAIN_SLOPE*sqrt(max(0.0,1.0-rise*rise))-rise,0.1);
-    float step=min(boundary-t,max(max(above,0.0)/approach,-landDistance));
-    t+=max(EPS*0.5,min(step,uRadius/16.0));
+    // A radial ray changes angle by π across the axis. Stop at the empty
+    // core first, then resume at its far side with the new sector identity.
+    float limit=t<enter ? min(enter-t,boundary-t) : boundary-t;
+    // Outside land the solid is only the terrace faces, which this crossing reaches.
+    if (landDistance<0.0) {t+=max(EPS*0.5,nextLandSector(q,d,phase,limit));continue;}
+    t+=max(EPS*0.5,terrainStep(q,d,radius,above,landSectorExit(q,d,phase,limit)));
   }
   return min(t,boundary);
 }

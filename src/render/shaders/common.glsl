@@ -32,6 +32,10 @@ uniform int uNormalSamples;
 uniform sampler2D uObjectBounds;
 uniform ivec2 uObjectBoundsGrid;
 uniform int uObjectBoundsLevels;
+// Terrain patch maxima: red height, green |∇h| (object-bounds.ts).
+uniform sampler2D uTerrainBounds;
+uniform ivec2 uTerrainBoundsGrid;
+uniform int uTerrainBoundsLevels;
 #else
 uniform bool uCachedTerrain;
 const int uNormalSamples=4;

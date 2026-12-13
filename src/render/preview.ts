@@ -11,7 +11,7 @@ import tonemap from './shaders/tonemap.glsl?raw';
 import { MATERIAL_XYZ,SOLAR_WHITE_BALANCE,LAMP_XYZ } from './color';
 import { SOLAR_ILLUMINANCE } from './solar';
 import { compileScene } from './compile';
-import { ObjectBounds } from './object-bounds';
+import { ObjectBounds,TerrainBounds } from './object-bounds';
 
 const fullscreenVertex='void main(){gl_Position=vec4(position.xy,0.0,1.0);}';
 type Uniforms=Record<string,THREE.IUniform>;
@@ -24,6 +24,7 @@ type Uniforms=Record<string,THREE.IUniform>;
  */
 export class NavigationPreview {
   readonly objectBounds:ObjectBounds;
+  readonly terrainBounds:TerrainBounds;
   readonly terrain=new THREE.WebGLRenderTarget(1,1,{type:THREE.FloatType,format:THREE.RedFormat,depthBuffer:false});
   // Half-precision copy at half resolution for standing trees and houses.
   readonly anchors=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,format:THREE.RedFormat,depthBuffer:false});
@@ -45,6 +46,7 @@ export class NavigationPreview {
 
   constructor(uniforms:Uniforms,fullscreen:THREE.BufferGeometry) {
     this.objectBounds=new ObjectBounds(uniforms,fullscreen,this.anchors,this.cover);
+    this.terrainBounds=new TerrainBounds(uniforms,fullscreen,this.terrain);
     for (const target of [this.terrain,this.anchors,this.cover,this.light]) target.texture.wrapS=THREE.RepeatWrapping;
     // The bake must not sample the targets it writes.
     this.terrainMaterial=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
@@ -71,10 +73,10 @@ export class NavigationPreview {
   /** Resize both ground atlases; their contents are rebaked on the next frame. */
   resizeAtlas(width:number,height:number) {
     if (this.terrain.width===width && this.terrain.height===height) return;
-    this.terrain.setSize(width,height);this.anchors.setSize(width/2,height/2);this.cover.setSize(width,height);this.objectBounds.resize(width/2,height/2);this.terrainDirty=true;
+    this.terrain.setSize(width,height);this.anchors.setSize(width/2,height/2);this.cover.setSize(width,height);this.objectBounds.resize(width/2,height/2);this.terrainBounds.resizeAtlas(width,height);this.terrainDirty=true;
   }
   invalidate(terrainChanged:boolean,lightingChanged:boolean) {
-    if(terrainChanged)this.objectBounds.invalidate();
+    if(terrainChanged){this.objectBounds.invalidate();this.terrainBounds.invalidate();}
     this.terrainDirty ||= terrainChanged;this.lightingDirty ||= lightingChanged || terrainChanged;
   }
   compile(renderer:THREE.WebGLRenderer,camera:THREE.Camera) {
@@ -95,7 +97,7 @@ export class NavigationPreview {
       }
       this.terrainDirty=false;this.lightingDirty=true;
     }
-    this.objectBounds.prepare(renderer);
+    this.objectBounds.prepare(renderer);this.terrainBounds.prepare(renderer);
     if(this.lightingDirty) {
       this.bakeMesh.material=this.lightMaterial;renderer.setRenderTarget(this.light);renderer.render(this.bakeScene,this.bakeCamera);
       this.lightingDirty=false;
@@ -107,7 +109,7 @@ export class NavigationPreview {
     renderer.setRenderTarget(null);renderer.setClearColor(0x000000);renderer.render(this.scene,camera);
   }
   dispose() {
-    this.objectBounds.dispose();this.terrain.dispose();this.anchors.dispose();this.cover.dispose();this.light.dispose();this.terrainMaterial.dispose();this.lightMaterial.dispose();
+    this.objectBounds.dispose();this.terrainBounds.dispose();this.terrain.dispose();this.anchors.dispose();this.cover.dispose();this.light.dispose();this.terrainMaterial.dispose();this.lightMaterial.dispose();
     for(const mesh of this.meshes) mesh.geometry.dispose();for(const material of this.materials) material.dispose();
   }
 }
