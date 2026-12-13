@@ -8,7 +8,7 @@ O'Neill Atmosphere Lab: a browser spectral path tracer (WebGL2 via three.js, no 
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Vite dev server on 127.0.0.1:5173 |
+| `npm run dev` | Vite dev server on 127.0.0.1:5173 (`LAB_PORT` overrides it, also for Playwright) |
 | `npm run check` | ESLint, vitest unit tests, `tsc`, production build (what CI runs first) |
 | `npx vitest run tests/optics.test.ts -t 'name'` | One unit test file / test |
 | `npm run test:browser` | Playwright browser tests on SwiftShader (starts or reuses the dev server on 5173) |
