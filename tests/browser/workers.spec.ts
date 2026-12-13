@@ -309,8 +309,9 @@ test('restarting weather between camera bands discards the partial sample and in
     const sendState=async(state:object)=>{const before=acks;worker.postMessage({type:'state',state});await next(message=>message.type==='ack'&&acks>before);};
     try {
       await next(message=>message.type==='test-ready');
-      // Several camera bands per sample: a balanced 200 × 400 density diagnostic.
-      const settings={...defaults,...presets['Humid afternoon'],paused:true,diagnostic:'density',quality:'balanced'};
+      // Several camera bands per sample: a balanced 200 × 400 density diagnostic,
+      // which keeps drawing samples only with stopping disabled (one is final).
+      const settings={...defaults,...presets['Humid afternoon'],paused:true,diagnostic:'density',quality:'balanced',stopWhenConverged:false};
       const state={settings,width:200,height:400,pixelRatio:1,position:[0.2,-3.8,-8.4],quaternion:[0,0,0,1],interacting:false,resetWeather:false};
       const canvas=new OffscreenCanvas(200,400);worker.postMessage({type:'init',canvas,state},[canvas]);
       const partial=await next(message=>message.probe?.held===true && message.stats!.mode==='path');
