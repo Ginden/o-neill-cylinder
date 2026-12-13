@@ -30,3 +30,8 @@ to the local ground plane.
 - In Ground view check eye height after a strafe over relief. Check that
   turning and strafing together leaves forward and sideways movement
   independent in free flight.
+
+
+## Resolution (2026-12-13)
+
+Strafing now uses `strafe = level x up` (level is the yaw-adjusted heading, tangent to the local ground plane), so D moves right and A left at every heading; before, the fixed axis-based vector made A move right at startup and D move backward at 90 degrees. In Ground view `stand()` still follows each step, so eye height stays 1.7 m over relief. `tests/navigation.test.ts` drives the real key handlers and projects displacement onto camera right and level-forward at 0/90/180 degrees in Axis and Ground view (0 and 90 degrees fail on the old code), checks eye height after a 100-update strafe over terrain, and checks W+D equals W and D separately in free flight after turning. `npm run check` passes (65 unit tests); `LAB_PORT=5181 npx playwright test tests/browser/terrain-walk.spec.ts` 3/3.

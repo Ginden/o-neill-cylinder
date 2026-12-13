@@ -19,6 +19,7 @@ export class Navigation {
   private readonly forward = new THREE.Vector3();
   private readonly level = new THREE.Vector3();
   private readonly right = new THREE.Vector3();
+  private readonly strafe = new THREE.Vector3();
   private readonly target = new THREE.Vector3();
   moved = false;
   get interacting() {return this.drag || this.keys.size>0;}
@@ -91,7 +92,10 @@ export class Navigation {
     const p = this.camera.position, s = this.settings;
     p.z = THREE.MathUtils.clamp(p.z, -s.length / 2 + 0.03, s.length / 2 - 0.03);
     const theta = Math.atan2(p.y, p.x);
-    const radius = s.radius - surfaceHeight(theta, p.z, s, terrainAtlasSize(s)) - this.altitude;
+    const toAxis = s.radius - surfaceHeight(theta, p.z, s, terrainAtlasSize(s));
+    // Stay below the axis: past it the angle flips and the eye oscillates through the wall.
+    this.altitude = Math.min(this.altitude, toAxis * 0.95);
+    const radius = toAxis - this.altitude;
     p.set(Math.cos(theta) * radius, Math.sin(theta) * radius, p.z);
   }
 
@@ -102,6 +106,7 @@ export class Navigation {
     if (radial < 0.0001) this.up.set(0, 1, 0);
     this.right.crossVectors(new THREE.Vector3(0,0,1), this.up).normalize();
     this.level.set(0,0,1).multiplyScalar(Math.cos(this.yaw)).addScaledVector(this.right, Math.sin(this.yaw));
+    this.strafe.crossVectors(this.level, this.up);
     this.forward.copy(this.level).multiplyScalar(Math.cos(this.pitch)).addScaledVector(this.up, Math.sin(this.pitch));
     const fast = this.keys.has('ShiftLeft') ? 4 : 1;
     if (this.walking) {
@@ -109,8 +114,8 @@ export class Navigation {
       const speed = Math.min(this.settings.radius * 0.12, Math.max(0.005, this.altitude * 3)) * dt * fast;
       if (this.keys.has('KeyW')) p.addScaledVector(this.level, speed);
       if (this.keys.has('KeyS')) p.addScaledVector(this.level, -speed);
-      if (this.keys.has('KeyA')) p.addScaledVector(this.right, speed);
-      if (this.keys.has('KeyD')) p.addScaledVector(this.right, -speed);
+      if (this.keys.has('KeyA')) p.addScaledVector(this.strafe, -speed);
+      if (this.keys.has('KeyD')) p.addScaledVector(this.strafe, speed);
       if (this.keys.has('KeyE')) this.altitude += speed;
       if (this.keys.has('KeyQ')) this.altitude = Math.max(EYE_HEIGHT, this.altitude - speed);
       this.stand();
@@ -118,8 +123,8 @@ export class Navigation {
       const speed = this.settings.radius * 0.12 * dt * fast;
       if (this.keys.has('KeyW')) p.addScaledVector(this.forward, speed);
       if (this.keys.has('KeyS')) p.addScaledVector(this.forward, -speed);
-      if (this.keys.has('KeyA')) p.addScaledVector(this.right, speed);
-      if (this.keys.has('KeyD')) p.addScaledVector(this.right, -speed);
+      if (this.keys.has('KeyA')) p.addScaledVector(this.strafe, -speed);
+      if (this.keys.has('KeyD')) p.addScaledVector(this.strafe, speed);
       if (this.keys.has('KeyE')) p.addScaledVector(this.up, speed);
       if (this.keys.has('KeyQ')) p.addScaledVector(this.up, -speed);
       this.clamp();
