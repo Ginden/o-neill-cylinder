@@ -38,3 +38,22 @@ to what the worker actually received. Coordinate with [field readiness](fix-16-w
   and the same simulation time. Exercise a particle-radius change, pause
   and restart during the burst. Check that the [worker tests](../tests/browser/weather-transport.spec.ts)
   still reject stale replies and a superseded request cannot stall the queue.
+
+## Resolution (2026-12-13)
+
+`WeatherClient` keeps at most one reply-producing request (step or optical
+configuration) on the worker. A configuration made while one is outstanding
+replaces the pending one; any reply, even an obsolete one, frees the worker
+and sends the newest pending configuration, so a superseded request cannot
+stall the queue. Particle summaries are attached by comparison with what was
+actually sent, so a radius change inside a burst still reaches the worker.
+A restart drops an unsent configuration.
+
+Browser test (bundled Chromium, Ryzen 9 5950X, other tests running): Humid
+afternoon at 600×, one 180 s step, then 24 aerosol edits 0.007–0.030 while it
+runs. The worker sends 2 replies (13.0 MB) instead of 25 (about 163 MB, 150 MB
+of them obsolete); the final usable field arrives 861 ms after the step was
+requested, at 180 s, and its diffusion and absorption arrays equal serial
+preparation at the latest settings exactly. Unit tests cover the burst with a
+mid-burst radius change, no queued steps behind the outstanding one, radii not
+resent, and a restart dropping an unsent edit.

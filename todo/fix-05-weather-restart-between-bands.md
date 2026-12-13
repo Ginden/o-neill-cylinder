@@ -32,3 +32,21 @@ run can still wait for a complete camera sample.
 - Restart again before the first reply arrives. Only the newest field may
   contribute to the first complete image. Exercise an ordinary live update
   as a control for retaining accumulated history. [Worker tests](../tests/browser/workers.spec.ts)
+
+## Resolution (2026-12-13)
+
+The renderer discards a partial camera sample whenever physical passes are
+not ready (`render` sets `band=0`). The worker installs fields and readiness
+only between samples, and only a physical draw could finish one, so a restart
+that withdrew transport waited for itself. The partial bands describe the
+withdrawn inputs. Routine snapshots of a live run still wait for complete
+samples, and the restart path is not special-cased.
+
+Browser test (`tests/browser/workers.spec.ts`, real render and weather workers,
+SwiftShader): a balanced 200 × 400 Humid density diagnostic (five bands) has
+GPU fences held after its first band; Restart weather is sent, revision 2 is
+delivered, fences are released, and a complete path sample follows with no
+further input. With fences held again mid-sample, two restarts with seeds 7
+and 8 are sent before any reply; the first complete image after release
+reports the cloud mass of the newest run (revision 4), which differs from
+seed 7's. Without the renderer change the test waits until its hang guard (60 s).

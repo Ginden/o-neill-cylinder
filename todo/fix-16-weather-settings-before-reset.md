@@ -39,3 +39,22 @@ the reset is debounced. Optical-only edits should still reuse evolved water.
 - In the [worker tests](../tests/browser/weather-transport.spec.ts), delay
   the old reply across a reset. Confirm that aerosol edits and resuming
   weather retain the correct simulation time and field.
+
+## Resolution (2026-12-13)
+
+`WeatherClient` records the initial conditions of the current run
+(`weatherInitialKey`, from `weatherKeys`) at each reset. `matches(settings)`
+now also requires them to equal the settings' own when clouds are drawn, so an
+edit to an initial condition withdraws physical passes as soon as it reaches
+the render worker; the debounced restart then supplies a matching field. The
+preview keeps drawing. Optical-only edits (not in `weatherKeys`) keep the
+evolved field and its simulation time. Without clouds the field is never
+drawn, so a pending restart holds nothing back.
+
+Tests: a unit test steps through the card's sequence (lapse 6.5 → 0 with the
+old run's reply: not ready; back to 6.5 before the restart: ready; restart
+at 0: ready only for revision 2; an aerosol edit and resuming keep 240 s of
+simulation). The browser test with the real weather worker reproduces the
+card: after the lapse edit the reply matches its coefficients and still has
+the old wet texels, but `matches` is false; a restart sent while an old-run
+reply is in flight accepts only revision 2, with zero wet texels.

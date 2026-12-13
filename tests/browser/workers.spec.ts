@@ -257,3 +257,85 @@ test('reports humidity limited by the dilute moist model at low wall pressure', 
   await page.getByRole('tab',{name:'weather',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#humidity-limit')?.textContent==='');
 });
+
+test('restarting weather between camera bands discards the partial sample and installs the newest field', async ({ page }) => {
+  await openIsolatedPage(page);
+  const result=await page.evaluate(async()=>{
+    const module='/src/settings.ts',{defaults,presets}=await import(module);
+    // Hold GPU completion after the first camera band, so the restart arrives
+    // with a sample unfinished; record weather replies reaching the render worker.
+    const source=`
+      let holdAfterBand=true,held=false,cameraDraws=0,currentProgram=null;
+      const cameraShaders=new Set(),cameraPrograms=new Set(),replies=[];
+      const prototype=WebGL2RenderingContext.prototype;
+      const shaderSource=prototype.shaderSource,attach=prototype.attachShader,use=prototype.useProgram,fence=prototype.fenceSync,wait=prototype.clientWaitSync;
+      prototype.shaderSource=function(shader,text){if(text.includes('vec3 diagnosticColor('))cameraShaders.add(shader);return shaderSource.call(this,shader,text);};
+      prototype.attachShader=function(program,shader){if(cameraShaders.has(shader))cameraPrograms.add(program);return attach.call(this,program,shader);};
+      prototype.useProgram=function(program){currentProgram=program;return use.call(this,program);};
+      for(const name of ['drawArrays','drawElements']){
+        const draw=prototype[name];
+        prototype[name]=function(...args){if(cameraPrograms.has(currentProgram))cameraDraws++;return draw.apply(this,args);};
+      }
+      prototype.fenceSync=function(...args){if(holdAfterBand&&cameraDraws>0)held=true;return fence.apply(this,args);};
+      prototype.clientWaitSync=function(...args){return held ? this.TIMEOUT_EXPIRED : wait.apply(this,args);};
+      const NativeWorker=globalThis.Worker;
+      globalThis.Worker=class extends NativeWorker{constructor(...args){super(...args);this.addEventListener('message',event=>{
+        if(event.data?.transport)replies.push({revision:event.data.revision,cloudMass:event.data.stats.cloudMass});
+      });}};
+      const send=globalThis.postMessage.bind(globalThis);
+      globalThis.postMessage=(message,...args)=>send(message.type==='stats'?{...message,probe:{held,cameraDraws,replies:replies.slice()}}:message,...args);
+      globalThis.addEventListener('message',event=>{
+        if(event.data.type==='test-release'){holdAfterBand=false;held=false;event.stopImmediatePropagation();}
+        if(event.data.type==='test-hold'){holdAfterBand=true;cameraDraws=0;event.stopImmediatePropagation();}
+      });
+      await import(${JSON.stringify(new URL('/src/render/worker.ts',location.href).href)});
+      send({type:'test-ready'});
+    `;
+    type Reply={revision:number;cloudMass:number};
+    type Message={type:string;message?:string;stats?:{samples:number;mode:string;accumulation:number;weather:{cloudMass:number}};probe?:{held:boolean;cameraDraws:number;replies:Reply[]}};
+    const url=URL.createObjectURL(new Blob([source],{type:'application/javascript'})),worker=new Worker(url,{type:'module'});
+    const history:Message[]=[],waiters:{accept:(message:Message)=>boolean;resolve:(message:Message)=>void;reject:(error:Error)=>void}[]=[];
+    let failure:Error|undefined,acks=0;
+    worker.onerror=event=>{failure=new Error(event.message);for(const waiter of waiters)waiter.reject(failure);};
+    worker.onmessage=({data}:MessageEvent<Message>)=>{
+      if(data.type==='error'){failure=new Error(data.message);for(const waiter of waiters)waiter.reject(failure);return;}
+      if(data.type==='ack')acks++;
+      history.push(data);
+      for(let i=waiters.length-1;i>=0;i--)if(waiters[i].accept(data)){waiters[i].resolve(data);waiters.splice(i,1);}
+    };
+    const next=(accept:(message:Message)=>boolean)=>failure?Promise.reject(failure):new Promise<Message>((resolve,reject)=>{
+      const found=history.find(accept);if(found){resolve(found);return;}waiters.push({accept,resolve,reject});
+    });
+    const sendState=async(state:object)=>{const before=acks;worker.postMessage({type:'state',state});await next(message=>message.type==='ack'&&acks>before);};
+    try {
+      await next(message=>message.type==='test-ready');
+      // Several camera bands per sample: a balanced 200 × 400 density diagnostic.
+      const settings={...defaults,...presets['Humid afternoon'],paused:true,diagnostic:'density',quality:'balanced'};
+      const state={settings,width:200,height:400,pixelRatio:1,position:[0.2,-3.8,-8.4],quaternion:[0,0,0,1],interacting:false,resetWeather:false};
+      const canvas=new OffscreenCanvas(200,400);worker.postMessage({type:'init',canvas,state},[canvas]);
+      const partial=await next(message=>message.probe?.held===true && message.stats!.mode==='path');
+      await sendState({...state,resetWeather:true});
+      const delivered=await next(message=>!!message.probe?.replies.some(reply=>reply.revision===2));
+      worker.postMessage({type:'test-release'});
+      const first=await next(message=>message.stats?.mode==='path'&&message.stats.samples>0);
+      // Two restarts with different seeds before the first reply: only the last run may be drawn.
+      worker.postMessage({type:'test-hold'});
+      // Held again with the next sample partly drawn (the first hold had no complete sample).
+      const heldAgain=await next(message=>message.probe?.held===true&&message.probe.cameraDraws>0&&message.stats!.samples>0);
+      settings.seed=7;await sendState({...state,settings:{...settings},resetWeather:true});
+      settings.seed=8;await sendState({...state,settings:{...settings},resetWeather:true});
+      await next(message=>!!message.probe?.replies.some(reply=>reply.revision===4));
+      worker.postMessage({type:'test-release'});
+      const accumulation=heldAgain.stats!.accumulation;
+      const second=await next(message=>message.stats?.mode==='path'&&message.stats.samples>0&&message.stats.accumulation>accumulation);
+      return {partial,delivered,first,second,replies:second.probe!.replies};
+    } finally {worker.terminate();URL.revokeObjectURL(url);}
+  });
+  expect(result.partial.stats!.samples).toBe(0);
+  expect(result.first.stats!.samples).toBeGreaterThan(0);
+  const last=result.replies.filter(reply=>reply.revision===4).at(-1)!,earlier=result.replies.filter(reply=>reply.revision===3);
+  // Different seeds evolve different water; the drawn run reports the newest.
+  expect(last.cloudMass).toBeGreaterThan(0);
+  if(earlier.length) expect(earlier.at(-1)!.cloudMass).not.toBe(last.cloudMass);
+  expect(result.second.stats!.weather.cloudMass).toBe(last.cloudMass);
+});

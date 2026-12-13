@@ -63,3 +63,6 @@ export const weatherKeys: (keyof Settings)[] = [
   'lightMode', 'sunAzimuth', 'sunElevation', 'mirrorTilt', 'windowFraction',
   'windowTransmission', 'mirrorReflectivity'
 ];
+
+/** Identifies the initial conditions (and forcing) of a weather run. */
+export function weatherInitialKey(s: Settings) { return JSON.stringify(weatherKeys.map(key => s[key])); }

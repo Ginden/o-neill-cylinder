@@ -461,6 +461,11 @@ export class HabitatRenderer {
     const natural=this.material.uniforms.uDiagnostic.value===0;
     this.cameraPrograms.use(natural);
     const physicalReady=this.supportReady && this.cameraPrograms.ready(natural) && this.particles.ready && this.transportReady;
+    // Only a physical draw can finish a partial sample, and the worker installs
+    // fields and readiness only between samples: a restart that withdraws
+    // transport would otherwise wait for itself. The partial bands describe
+    // the withdrawn inputs, so they are discarded.
+    if (!physicalReady) this.band=0;
     this.mode=interacting || !physicalReady || performance.now()-this.lastMovement<200 ? 'preview' : 'path';
     const cacheActive=this.cacheActive;
     // Live weather, and a warming cache, change what paths return: their
